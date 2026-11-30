@@ -222,6 +222,57 @@ service cloud.firestore {
         && getAfter(dest).data.transferredFrom.studentId == studentId;
     }
 
+    // STU-01-DEF-03: never born in the future or under 2 years ago (the app
+    // and the admission callables check the exact birthday).
+    function dobPossible(d) {
+      return d.get('dateOfBirth', null) == null
+        || (d.dateOfBirth is timestamp && d.dateOfBirth <= request.time - duration.value(730, 'd'));
+    }
+
+    // Completed years on y-m-dd; a stored date is local midnight, so +12h lands
+    // on its calendar day for zones within +-12h.
+    function ageOn(dob, y, m, dd) {
+      let b = dob + duration.value(12, 'h');
+      return y - b.year() - ((b.month() > m || (b.month() == m && b.day() > dd)) ? 1 : 0);
+    }
+
+    // Inside the class band (minAge/maxAge) on the school's cut-off
+    // (ageCutoffMonth/Day, default 31 March) of the year's start year, or an
+    // override reason. Classes without a band (older ones) are not checked here.
+    function ageBandOk(schoolId, branchId, d) {
+      let yp = /databases/$(database)/documents/schools/$(schoolId)/branches/$(branchId)/academicYears/$(d.currentAcademicYearId);
+      let cp = /databases/$(database)/documents/schools/$(schoolId)/branches/$(branchId)/academicYears/$(d.currentAcademicYearId)/classes/$(d.currentClassId);
+      return d.get('dateOfBirth', null) == null || !exists(cp) || !(get(cp).data.get('minAge', null) is int)
+        || ageInBand(schoolId, get(cp).data, get(yp).data.startDate.year(), d)
+        || (d.get('ageOverrideReason', null) is string && d.ageOverrideReason.size() >= 3 && d.ageOverrideReason.size() <= 500);
+    }
+
+    function ageInBand(schoolId, c, y, d) {
+      let sc = get(schoolPath(schoolId)).data;
+      let age = ageOn(d.dateOfBirth, y, sc.get('ageCutoffMonth', 3), sc.get('ageCutoffDay', 31));
+      return age >= c.minAge && age <= c.maxAge;
+    }
+
+    // STU-01-DEF-04: a 6-digit PIN not starting with 0 for Indian schools.
+    function postalOk(schoolId, d) {
+      return d.get('postalCode', null) == null
+        || (get(schoolPath(schoolId)).data.get('countryCode', 'IN') == 'IN'
+          ? d.postalCode.matches('^[1-9][0-9]{5}$') : d.postalCode.matches('^[A-Za-z0-9 -]{3,10}$'));
+    }
+
+    // STU-02-DEF-02: a parent whose login is on signs in with this email; it
+    // changes only through the changeSignInEmail callable.
+    function signInLocked(p) {
+      return p.get('linkedUserId', null) is string
+        && get(userPath(p.linkedUserId)).data.get('login', {}).get('enabled', true) != false;
+    }
+
+    // A class age band: both empty, or whole years 0-30 with min <= max.
+    function validAgeBand(d) {
+      return (d.get('minAge', null) == null && d.get('maxAge', null) == null)
+        || (d.minAge is int && d.maxAge is int && d.minAge >= 0 && d.maxAge <= 30 && d.minAge <= d.maxAge);
+    }
+
     // A branch academic year is the branch's copy of an ACTIVE school-wide
     // year: same id, same name and dates, and it says which one it is.
     // yyyy-MM-dd of a timestamp's UTC date (years are stored as UTC-midnight
@@ -229,11 +280,6 @@ service cloud.firestore {
     function dayKey(t) {
       return string(t.year()) + '-' + (t.month() < 10 ? '0' : '') + string(t.month())
         + '-' + (t.day() < 10 ? '0' : '') + string(t.day());
-    }
-
-    function yearKeysConsistent(d) {
-      return d.get('startDateKey', null) == dayKey(d.startDate)
-        && d.get('endDateKey', null) == dayKey(d.endDate);
     }
 
     function branchYearMatchesSchoolYear(schoolId, yearId, d) {
@@ -284,7 +330,9 @@ service cloud.firestore {
         // A school suspended by the platform: its users are paused (mirrored onto
         // every profile by the schoolStatusChanged trigger).
         && !('schoolAccess' in p)
-        && (l == null || (l.enabled == true
+        // PAR-01-DEF-01: a password session with a temporary password reads
+        // nothing until it is changed (changeInitialPassword clears the flag).
+        && (l == null || (l.enabled == true && !(g == 'password' && l.get('mustChangePassword', false) == true)
         && (g == 'password' ? 'PASSWORD' in l.effective
           // A Google sign-in is only accepted for the Google account whose
           // verified email is the one registered on the profile.
@@ -294,6 +342,14 @@ service cloud.firestore {
           : (g == 'custom' && t.get('via', '') == 'PHONE_OTP')
             ? 'PHONE_OTP' in l.effective
           : 'OTHER' in l.effective)));
+    }
+
+    // Only the school and branch documents (the app needs them to route to
+    // the change-password page) while the temporary password is unchanged.
+    function pwdPending(schoolId) {
+      let p = callerProfile();
+      return p.schoolId == schoolId && p.status == 'ACTIVE'
+        && p.get('login', {}).get('mustChangePassword', false) == true;
     }
 
     function isPlatformAdmin() {
@@ -548,11 +604,60 @@ service cloud.firestore {
     }
 
     // STF-01-DEF-01: the fields the Add staff form requires.
+    // Cross-cutting (names, not emails): a "who" name snapshot (<field>Name)
+    // is the caller's own profile name, or absent. (<field>Role is a label.)
+    function actorSnapshotOk(d, field) {
+      return d.get(field + 'Name', null) == null || d.get(field + 'Name', null) == callerProfile().get('name', '');
+    }
+
     function validStaffPerson(d) {
       return d.firstName.trim() != '' && d.lastName.trim() != ''
         && d.dateOfBirth is timestamp
         && d.gender in ['MALE', 'FEMALE', 'OTHER']
-        && d.phone.trim().matches('[+]?[0-9 ()-]{7,20}');
+        && d.phone.trim().matches('[+]?[0-9 ()-]{7,20}')
+        && staffDatesOk(d);
+    }
+
+    // STF-01-DEF-03: 18 (6570 days; the app checks the birthday) on joining,
+    // which is at most 3 months ahead.
+    function staffDatesOk(d) {
+      return d.joiningDate is timestamp
+        && d.joiningDate >= d.dateOfBirth + duration.value(6570, 'd')
+        && d.joiningDate <= request.time + duration.value(93, 'd');
+    }
+
+    // STF-01-DEF-02: one phone (by its digits) and one email per active staff
+    // member of the school: schools/{s}/staffContacts/{p_<digits> | e_<email>}.
+    function staffContactPath(schoolId, key) {
+      return /databases/$(database)/documents/schools/$(schoolId)/staffContacts/$(key);
+    }
+
+    function staffPhoneKey(d) {
+      return 'p_' + d.phone.replace('[^0-9]', '');
+    }
+
+    function noEmail(d) {
+      return d.get('email', '') in [null, ''];
+    }
+
+    // After this write the school's reservations of the phone and the email
+    // (each only when new) name this staff member; the phone is stored in
+    // E.164 (+91XXXXXXXXXX for India) and every email in lower case.
+    function staffContactsOk(schoolId, staffId, d, b) {
+      return (d.phone == b.get('phone', '')
+          || (d.phone.matches('^[+][1-9][0-9]{7,14}$')
+            && getAfter(staffContactPath(schoolId, staffPhoneKey(d))).data.staffId == staffId))
+        && (noEmail(d) || d.email == b.get('email', null)
+          || (d.email == d.email.lower()
+            && getAfter(staffContactPath(schoolId, 'e_' + parentEmailKey(d.email))).data.staffId == staffId));
+    }
+
+    // The staff member named by reservation [r] is ACTIVE and holds [key].
+    function staffHoldsContact(schoolId, r, key) {
+      let s = getAfter(staffPath(schoolId, r.branchId, r.staffId));
+      return s != null && s.data.status == 'ACTIVE'
+        && (staffPhoneKey(s.data) == key
+          || (!noEmail(s.data) && 'e_' + parentEmailKey(s.data.email) == key));
     }
 
     // SET-01-DEF-01: a section's capacity is optional, else a whole number >= 1.
@@ -687,20 +792,6 @@ service cloud.firestore {
       return dateKey is string && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
-    // A holiday or vacation: a name, a known type, a first day and an
-    // optional last day (on or after it, covering at most 366 days inclusive).
-    function validHoliday(d) {
-      return d.name is string && d.name.size() >= 1 && d.name.size() <= 100
-        && d.type in ['PUBLIC', 'FESTIVAL', 'SCHOOL', 'VACATION', 'OTHER', 'LOCAL', 'SPECIAL', 'SPECIAL_WORKING_DAY']
-        && d.date is timestamp
-        && (d.get('endDate', null) == null
-          || (d.endDate is timestamp && d.endDate >= d.date
-            && d.endDate <= d.date + duration.value(365, 'd')))
-        && (d.get('description', null) == null
-          || (d.description is string && d.description.size() <= 500))
-        && d.status in ['ACTIVE', 'INACTIVE'];
-    }
-
     // The branch weekly pattern: a flag for each weekday, optional Saturday
     // off-weeks (1st-5th), an optional start date, and a bounded history.
     function validWorkingDays(d) {
@@ -790,6 +881,34 @@ service cloud.firestore {
 
     function invoiceStatusFor(payable, waived, paid) {
       return payable - waived - paid <= 0 ? 'PAID' : ((paid + waived) > 0 ? 'PARTIALLY_PAID' : 'ISSUED');
+    }
+
+    // FEE-01-OBS-01: an optional late fee on a fee head (applied by the daily
+    // applyLateFees job): FLAT or PER_DAY paise, grace days, an optional cap.
+    function validLateFee(d) {
+      let l = d.get('lateFee', null);
+      return l == null || (l.kind in ['FLAT', 'PER_DAY'] && isPositiveMinor(l.amountMinor)
+        && l.graceDays is int && l.graceDays >= 0 && l.graceDays <= 365
+        && (l.get('maxMinor', null) == null || isPositiveMinor(l.maxMinor)));
+    }
+
+    // FEE-01-DEF-04: a cheque / UPI / bank reference is the school's
+    // (schools/{s}/paymentRefs/{METHOD_ref}). A payment either holds that
+    // reservation after the write or says why it reuses one (referenceNote).
+    function paymentRefKey(d) {
+      return d.method + '_' + d.referenceNo.trim().lower().replace('/', '%2F');
+    }
+
+    function paymentRefOk(schoolId, paymentId, d) {
+      return d.method in ['CASH', 'OTHER']
+        || validFeeReason(d.get('referenceNote', null))
+        || getAfter(/databases/$(database)/documents/schools/$(schoolId)/paymentRefs/$(paymentRefKey(d))).data.paymentId == paymentId;
+    }
+
+    // The payment named by reservation [r] is ACTIVE and has reference [key].
+    function paymentHoldsRef(schoolId, r, key) {
+      let p = getAfter(feeDoc(schoolId, r.branchId, 'payments', r.paymentId));
+      return p != null && p.data.status == 'ACTIVE' && paymentRefKey(p.data) == key;
     }
 
     function validFeeReason(value) {
@@ -1898,7 +2017,7 @@ service cloud.firestore {
 
     // ---- /schools/{schoolId} -------------------------------------------
     match /schools/{schoolId} {
-      allow read: if isSignedIn() && (isSameSchool(schoolId) || isPlatformAdmin());
+      allow read: if isSignedIn() && (isSameSchool(schoolId) || isPlatformAdmin() || pwdPending(schoolId));
 
       allow create: if validCreateAudit()
         && nd().status == 'INACTIVE'
@@ -1907,12 +2026,14 @@ service cloud.firestore {
         && isSelfSignupBatchFor(schoolId);
 
       allow update: if isSignedIn() && validUpdateAudit() && (
-        // School admins edit the profile, never status (suspension is a
-        // platform decision) or the audit-origin fields.
+        // School admins change the logo and the regional settings (the
+        // country name follows the country code) here; the rest of the
+        // profile (phone, PIN, website, email checks) only through the
+        // saveSchoolProfile callable. Never status (a platform decision) or
+        // the audit-origin fields.
         (isSchoolAdminOf(schoolId)
           && changedOnly([
-            'name', 'shortName', 'code', 'logoUrl', 'email', 'phone', 'alternatePhone', 'website',
-            'addressLine1', 'addressLine2', 'city', 'state', 'country', 'postalCode', 'defaultBranchId',
+            'logoUrl', 'country', 'defaultBranchId',
             'countryCode', 'currency', 'timezone', 'dateFormat',
             'updatedAt', 'updatedBy',
           ])
@@ -1966,6 +2087,30 @@ service cloud.firestore {
           && (resource == null || !parentHoldsEmail(schoolId, resource.data, emailKey));
       }
 
+      // STF-01-DEF-02: see staffContactsOk. Written with the staff member;
+      // taken over only from one who is no longer active or has changed it.
+      match /staffContacts/{key} {
+        allow get: if isActiveCaller() && callerSchoolId() == schoolId && callerRole() != 'PARENT';
+        allow create, update: if isActiveCaller() && callerSchoolId() == schoolId
+          && nd().keys().hasOnly(['schoolId', 'branchId', 'staffId', 'kind', 'createdAt', 'createdBy'])
+          && nd().createdBy == request.auth.uid
+          && staffHoldsContact(schoolId, nd(), key)
+          && (resource == null || !staffHoldsContact(schoolId, resource.data, key));
+        allow delete: if isActiveCaller() && callerSchoolId() == schoolId
+          && !staffHoldsContact(schoolId, resource.data, key);
+      }
+
+      // FEE-01-DEF-04: see paymentRefOk. Taken over only from a payment that
+      // is no longer active (reversed).
+      match /paymentRefs/{key} {
+        allow get: if isActiveCaller() && callerSchoolId() == schoolId && callerRole() != 'PARENT';
+        allow create, update: if isActiveCaller() && callerSchoolId() == schoolId
+          && nd().keys().hasOnly(['schoolId', 'branchId', 'paymentId', 'createdAt', 'createdBy'])
+          && nd().createdBy == request.auth.uid
+          && paymentHoldsRef(schoolId, nd(), key)
+          && (resource == null || !paymentHoldsRef(schoolId, resource.data, key));
+      }
+
       match /branchAccessAudit/{eventId} {
         allow read: if isSchoolAdminOrAbove(schoolId);
       }
@@ -1999,49 +2144,23 @@ service cloud.firestore {
       // can only be created from (and must match) an ACTIVE registry year, and
       // a linked branch year cannot drift: see branchYearMatchesSchoolYear.
       // The definition is immutable except for archiving it.
+      // Created and archived only by the createSchoolYear /
+      // setSchoolYearArchived callables (no overlapping years, <= 13 months).
       match /academicYears/{schoolYearId} {
         allow read: if isSchoolStaffOf(schoolId);
-        allow create: if isSchoolAdminOf(schoolId) && validCreateAudit()
-          && nd().schoolId == schoolId
-          && nd().status == 'ACTIVE'
-          && nd().name is string
-          && nd().name.size() > 0 && nd().name.size() <= 100
-          && nd().startDate is timestamp
-          && nd().endDate is timestamp
-          && nd().endDate > nd().startDate
-          && yearKeysConsistent(nd())
-          && nd().keys().hasOnly(['schoolId', 'name', 'startDate', 'endDate', 'startDateKey', 'endDateKey', 'status',
-               'createdAt', 'updatedAt', 'createdBy', 'updatedBy']);
-        allow update: if isSchoolAdminOf(schoolId) && validUpdateAudit()
-          && changedOnly(['status', 'updatedAt', 'updatedBy'])
-          && nd().status in ['ACTIVE', 'ARCHIVED'];
       }
 
       // ---- /schools/{schoolId}/branches/{branchId} ---------------------
       match /branches/{branchId} {
-        allow read: if isSignedIn() && (isSameSchool(schoolId) || isPlatformAdmin());
+        allow read: if isSignedIn() && (isSameSchool(schoolId) || isPlatformAdmin() || pwdPending(schoolId));
 
+        // Only the default branch, inside the self-signup batch. Every other
+        // create, edit and (de)activation goes through the saveBranch /
+        // setBranchStatus callables (contact checks, never the last active
+        // branch, a recorded reason).
         allow create: if validCreateAudit()
           && nd().schoolId == schoolId
-          && (
-            isSchoolAdminOrAbove(schoolId) ||
-            // The default branch, inside the self-signup batch.
-            (branchId == 'main' && isSelfSignupBatchFor(schoolId))
-          );
-
-        allow update: if isSignedIn() && validUpdateAudit() && (
-          (isSchoolAdminOrAbove(schoolId)
-            && changedOnly([
-              'name', 'code', 'email', 'phone', 'addressLine1', 'addressLine2',
-              'city', 'state', 'country', 'postalCode', 'status', 'updatedAt', 'updatedBy',
-            ]))
-          ||
-          (isBranchAdminOf(schoolId, branchId)
-            && changedOnly([
-              'name', 'code', 'email', 'phone', 'addressLine1', 'addressLine2',
-              'city', 'state', 'country', 'postalCode', 'updatedAt', 'updatedBy',
-            ]))
-        );
+          && branchId == 'main' && isSelfSignupBatchFor(schoolId);
 
 
         // ---- academicYears/{id}, and everything nested under a year ---
@@ -2056,22 +2175,18 @@ service cloud.firestore {
           allow list: if canViewAcademicSetup(schoolId, branchId);
           allow create: if setupCreate(schoolId, branchId)
             && branchYearMatchesSchoolYear(schoolId, academicYearId, nd());
-          // Years opened from the school-wide registry keep its name and dates;
-          // only the branch's own lifecycle (status) changes. Older branch-only
-          // years remain fully editable.
-          allow update: if setupUpdate(schoolId, branchId)
-            && (resource.data.get('schoolYearId', null) == null
-                ? (changedOnly(['name', 'startDate', 'endDate', 'startDateKey', 'endDateKey', 'status', 'updatedAt', 'updatedBy'])
-                   && (!nd().diff(resource.data).affectedKeys().hasAny(['startDate', 'endDate', 'startDateKey', 'endDateKey'])
-                       || yearKeysConsistent(nd())))
-                : changedOnly(['status', 'updatedAt', 'updatedBy']));
+          // Edited only by the updateAcademicYear callable: one current
+          // (ACTIVE) year per branch, no overlapping dates, linked years keep
+          // the school's name and dates.
 
           match /classes/{classId} {
             allow read: if canViewAcademicSetup(schoolId, branchId);
             allow create: if setupCreate(schoolId, branchId)
-              && nd().academicYearId == academicYearId;
+              && nd().academicYearId == academicYearId && validAgeBand(nd());
+            // Status only through setClassStatus (never with active students).
             allow update: if setupUpdate(schoolId, branchId)
-              && changedOnly(['name', 'code', 'displayOrder', 'status', 'updatedAt', 'updatedBy']);
+              && changedOnly(['name', 'code', 'displayOrder', 'minAge', 'maxAge', 'updatedAt', 'updatedBy'])
+              && validAgeBand(nd());
 
             match /sections/{sectionId} {
               allow read: if canViewAcademicSetup(schoolId, branchId);
@@ -2080,7 +2195,7 @@ service cloud.firestore {
                 && nd().classId == classId
                 && validCapacity(nd());
               allow update: if setupUpdate(schoolId, branchId)
-                && changedOnly(['name', 'code', 'capacity', 'status', 'updatedAt', 'updatedBy'])
+                && changedOnly(['name', 'code', 'capacity', 'updatedAt', 'updatedBy'])
                 && validCapacity(nd());
             }
 
@@ -2111,13 +2226,8 @@ service cloud.firestore {
 
           match /holidays/{holidayId} {
             // Families read the calendar to count leave days; never write it.
+            // Written only by the saveHoliday callable (inside the year).
             allow read: if canViewAcademicSetup(schoolId, branchId) || parentInBranch(schoolId, branchId);
-            allow create: if setupCreate(schoolId, branchId)
-              && nd().academicYearId == academicYearId
-              && validHoliday(nd());
-            allow update: if setupUpdate(schoolId, branchId)
-              && changedOnly(['date', 'endDate', 'name', 'type', 'description', 'status', 'updatedAt', 'updatedBy'])
-              && validHoliday(nd());
           }
         }
 
@@ -2164,8 +2274,11 @@ service cloud.firestore {
           allow create: if studentMgrCreate(schoolId, branchId)
             && admissionReserved(schoolId, branchId, studentId)
             && ('transferredTo' in nd()) == false
+            && dobPossible(nd()) && postalOk(schoolId, nd())
             && (!('transferredFrom' in nd())
-                || transferDestinationOk(schoolId, branchId, studentId, nd()));
+                || transferDestinationOk(schoolId, branchId, studentId, nd()))
+            && ('transferredFrom' in nd() || nd().get('currentClassId', null) == null
+                || ageBandOk(schoolId, branchId, nd()));
 
           allow update: if studentMgrUpdate(schoolId, branchId)
             && (!nd().diff(resource.data).affectedKeys().hasAny(['transferredTo'])
@@ -2176,13 +2289,19 @@ service cloud.firestore {
             // student that predates reservations may keep its number as is).
             && (nd().get('admissionNumber', null) == resource.data.get('admissionNumber', null)
                 || admissionReserved(schoolId, branchId, studentId))
+            && (nd().get('dateOfBirth', null) == resource.data.get('dateOfBirth', null) || dobPossible(nd()))
+            && (nd().get('postalCode', null) == resource.data.get('postalCode', null) || postalOk(schoolId, nd()))
+            // Status and the class placement change only through the
+            // changeStudentStatus / transferStudentPlacement callables
+            // (STU-01-DEF-06, DEF-05), or with a move to another branch.
+            && (!nd().diff(resource.data).affectedKeys().hasAny(['status', 'statusChangeReason', 'statusChangeDate', 'statusChangeNotes'])
+                || ('transferredTo' in nd() && !('transferredTo' in resource.data)))
             && changedOnly([
               'transferredTo',
               'admissionNumber', 'studentCode', 'firstName', 'middleName', 'lastName',
               'displayName', 'displayNameLower', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl',
               'email', 'phone', 'addressLine1', 'addressLine2', 'city', 'state', 'country', 'postalCode',
               'admissionDate', 'status', 'statusChangeReason', 'statusChangeDate', 'statusChangeNotes',
-              'currentAcademicYearId', 'currentClassId', 'currentSectionId', 'currentRollNumber',
               'extraPlacements', 'extraPlacementKeys', 'extraSectionKeys',
               'updatedAt', 'updatedBy',
             ]);
@@ -2195,10 +2314,16 @@ service cloud.firestore {
           match /academicRecords/{recordId} {
             allow read: if canViewStudentData(schoolId, branchId) || canAccessAsParent(schoolId, branchId, studentId)
               || teacherOfStudent(schoolId, branchId, studentId);
+            // A main placement opens with a new student (admission, a move from
+            // another branch) and closes with a move to another branch; every
+            // other change is a callable. Extra classes stay with the app.
             allow create: if studentMgrCreate(schoolId, branchId)
-              && nd().studentId == studentId;
+              && nd().studentId == studentId
+              && (nd().get('kind', null) == 'EXTRA' || !exists(studentPath(schoolId, branchId, studentId)));
             allow update: if studentMgrUpdate(schoolId, branchId)
-              && changedOnly(['status', 'endDate', 'rollNumber', 'updatedAt', 'updatedBy']);
+              && changedOnly(['status', 'endDate', 'rollNumber', 'updatedAt', 'updatedBy'])
+              && (resource.data.get('kind', null) == 'EXTRA'
+                  || getAfter(studentPath(schoolId, branchId, studentId)).data.get('transferredTo', null) != null);
           }
 
           // Doc id == parentId, so "already linked" is existence, not a
@@ -2271,7 +2396,10 @@ service cloud.firestore {
               'status', 'linkedUserId', 'updatedAt', 'updatedBy',
             ])
             && (nd().get('email', null) == resource.data.get('email', null)
-              || parentEmailReserved(schoolId, parentId));
+              || (parentEmailReserved(schoolId, parentId) && !signInLocked(resource.data)))
+            // A login link is never removed or moved from the app.
+            && (resource.data.get('linkedUserId', null) == null
+              || nd().get('linkedUserId', null) == resource.data.linkedUserId);
 
         }
 
@@ -2330,7 +2458,8 @@ service cloud.firestore {
             && getAfter(staffCodePath(schoolId, branchId, nd().employeeCodeLower)).data.staffId == staffId
             && isActiveConfigEntry(departmentPath(schoolId, branchId, nd().departmentId))
             && isActiveConfigEntry(designationPath(schoolId, branchId, nd().designationId))
-            && validStaffPerson(nd());
+            && validStaffPerson(nd())
+            && staffContactsOk(schoolId, staffId, nd(), {});
 
           // schoolId, branchId and the audit-origin fields are not in this
           // list: a record cannot be moved to another school/branch.
@@ -2358,7 +2487,10 @@ service cloud.firestore {
               || isActiveConfigEntry(designationPath(schoolId, branchId, nd().designationId)))
             // A linked application account must exist in this same school.
             && (nd().userId == resource.data.userId || nd().userId == null
-              || get(userPath(nd().userId)).data.schoolId == schoolId);
+              || get(userPath(nd().userId)).data.schoolId == schoolId)
+            && (nd().dateOfBirth == resource.data.dateOfBirth && nd().joiningDate == resource.data.joiningDate
+              || staffDatesOk(nd()))
+            && (nd().status != 'ACTIVE' || staffContactsOk(schoolId, staffId, nd(), resource.data));
 
 
           // Metadata only — the files live in Storage. Sensitive (ID
@@ -2529,6 +2661,7 @@ service cloud.firestore {
               && revisionId == string(nd().revision)
               && validAttendanceStatus(nd().newStatus)
               && nd().changedBy == request.auth.uid
+              && actorSnapshotOk(nd(), 'changedBy')
               && nd().changedAt == request.time
               && canMarkStudentAttendance(schoolId, branchId, nd());
           }
@@ -2585,6 +2718,7 @@ service cloud.firestore {
               && revisionId == string(nd().revision)
               && validAttendanceStatus(nd().newStatus)
               && nd().changedBy == request.auth.uid
+              && actorSnapshotOk(nd(), 'changedBy')
               && nd().changedAt == request.time;
           }
         }
@@ -2603,7 +2737,8 @@ service cloud.firestore {
             && nd().frequency in ['ONE_TIME', 'MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'ANNUAL', 'CUSTOM']
             && nd().category in ['TUITION', 'ADMISSION', 'EXAMINATION', 'TRANSPORT', 'BOOKS', 'UNIFORM', 'ACTIVITY', 'OTHER']
             && isPositiveMinor(nd().amountMinor)
-            && nd().status in ['ACTIVE', 'INACTIVE'];
+            && nd().status in ['ACTIVE', 'INACTIVE']
+            && validLateFee(nd());
           // Year, code and tenant ids are the identity; everything else may be
           // edited — and editing never touches an issued invoice (they hold
           // their own snapshot).
@@ -2611,11 +2746,12 @@ service cloud.firestore {
             && changedOnly([
               'name', 'category', 'customCategoryLabel', 'frequency', 'amountMinor', 'classId', 'sectionId', 'isOptional',
               'effectiveFromKey', 'effectiveToKey', 'dueOffsetDays', 'description', 'paymentInstructions', 'status',
-              'updatedAt', 'updatedBy',
+              'lateFee', 'updatedAt', 'updatedBy',
             ])
             && nd().frequency in ['ONE_TIME', 'MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'ANNUAL', 'CUSTOM']
             && isPositiveMinor(nd().amountMinor)
-            && nd().status in ['ACTIVE', 'INACTIVE'];
+            && nd().status in ['ACTIVE', 'INACTIVE']
+            && validLateFee(nd());
         }
 
         // Id = studentId__structureId: a fee head is assigned to a student once.
@@ -2636,21 +2772,10 @@ service cloud.firestore {
                 && (nd().concessionType == 'FIXED' || nd().concessionValue <= 10000)
                 && validFeeReason(nd().concessionReason)
                 && nd().concessionApprovedBy == request.auth.uid));
-          // Cancel / re-activate (finance) or change the concession (admin only).
-          allow update: if validUpdateAudit() && (
-            (canFeeStaff(schoolId, branchId) && changedOnly(['status', 'updatedAt', 'updatedBy'])
-              && nd().status in ['ACTIVE', 'CANCELLED'])
-            ||
-            (canFeeAdmin(schoolId, branchId)
-              && changedOnly(['concessionType', 'concessionValue', 'concessionReason', 'concessionApprovedBy', 'updatedAt', 'updatedBy'])
-              && nd().concessionApprovedBy == request.auth.uid
-              && (nd().concessionType == 'NONE'
-                ? nd().concessionValue == 0
-                : (nd().concessionType in ['PERCENT', 'FIXED']
-                  && isPositiveMinor(nd().concessionValue)
-                  && (nd().concessionType == 'FIXED' || nd().concessionValue <= 10000)
-                  && validFeeReason(nd().concessionReason))))
-          );
+          // Cancelling / re-activating a fee and changing its concession are
+          // the setFeeAssignmentStatus / setFeeConcession callables (a reason,
+          // an audit entry, no cancel while an issued invoice is unpaid;
+          // FEE-01-DEF-01/-02): no client update.
         }
 
         // Number sequences. The counter only ever grows; a reserved number
@@ -2795,6 +2920,9 @@ service cloud.firestore {
             && (nd().method in ['CASH', 'OTHER']
               || (nd().referenceNo is string && nd().referenceNo.size() >= 3))
             && nd().paymentDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && paymentRefOk(schoolId, paymentId, nd())
+            // FEE-01-OBS-04: only the setChequeStatus callable clears/bounces
+            && nd().get('chequeStatus', 'RECEIVED') == 'RECEIVED'
             // against a real, open invoice of this branch, for this student
             && get(feeDoc(schoolId, branchId, 'invoices', nd().invoiceId)).data.status in ['ISSUED', 'PARTIALLY_PAID']
             && get(feeDoc(schoolId, branchId, 'invoices', nd().invoiceId)).data.studentId == nd().studentId

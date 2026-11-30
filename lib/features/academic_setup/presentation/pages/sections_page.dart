@@ -174,6 +174,13 @@ class _SectionsPageState extends ConsumerState<SectionsPage> {
                                                     currentUserId:
                                                         tenant.user.userId,
                                                     existing: section,
+                                                    classLabel: classes
+                                                        .firstWhere(
+                                                          (c) =>
+                                                              c.classId ==
+                                                              classId,
+                                                        )
+                                                        .name,
                                                   ),
                                             );
                                         if (saved == true && context.mounted) {

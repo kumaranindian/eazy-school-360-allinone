@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/tenant/tenant_context_provider.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -196,11 +197,21 @@ class _FormState extends ConsumerState<_Form> {
               (contact, id, label),
         ];
         if (options.isEmpty) {
-          return const EmptyView(
+          // PAR-01-TC-22: never a dead end - say who to contact instead.
+          final school = ref.read(tenantContextProvider).value?.school;
+          final office = [
+            if ((school?.phone ?? '').trim().isNotEmpty) school!.phone!.trim(),
+            if ((school?.email ?? '').trim().isNotEmpty) school!.email.trim(),
+          ];
+          return EmptyView(
+            key: const ValueKey('no-teacher-contact'),
             icon: Icons.person_search_outlined,
-            message:
-                'None of this child\'s teachers are taking messages from '
-                'parents yet. Please contact the school office.',
+            message: office.isEmpty
+                ? 'No teacher of this child is taking messages from parents '
+                      'right now. Please contact the school office.'
+                : 'No teacher of this child is taking messages from parents '
+                      'right now. Contact the school office: '
+                      '${office.join(' · ')}.',
           );
         }
         return PageColumn(

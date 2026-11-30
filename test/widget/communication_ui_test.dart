@@ -663,6 +663,11 @@ void main() {
         find.textContaining('taking messages from parents'),
         findsOneWidget,
       );
+      // PAR-01-TC-22: not a dead end - the school office to contact.
+      expect(
+        find.textContaining('Contact the school office: o@r.example'),
+        findsOneWidget,
+      );
       expect(find.byType(DropdownButtonFormField<int>), findsNothing);
     });
 
@@ -883,7 +888,7 @@ void main() {
       await w.go(tester, '/messages');
       final sw = find.widgetWithText(
         SwitchListTile,
-        'Let parents of my sections message me',
+        'Accept messages from parents',
       );
       await tester.tap(sw);
       await tester.pumpAndSettle();
@@ -891,6 +896,12 @@ void main() {
       expect(saved.enabled, isTrue);
       expect(saved.userId, _uid);
       expect(saved.scopes, ['y1__c5__sa__math']);
+      expect(saved.choice, 'ON', reason: 'the teacher chose it');
+      // Switching off is the teacher's opt-out (the server keeps it).
+      await tester.tap(sw);
+      await tester.pumpAndSettle();
+      expect(comms.contacts['t1']!.enabled, isFalse);
+      expect(comms.contacts['t1']!.choice, 'OFF');
     });
   });
 }

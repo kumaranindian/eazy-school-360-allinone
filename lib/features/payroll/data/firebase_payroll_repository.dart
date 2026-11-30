@@ -231,6 +231,7 @@ class FirebasePayrollRepository implements PayrollRepository {
       period: (out['period'] as String?) ?? period,
       currency: (out['currency'] as String?) ?? '',
       workingDays: (out['workingDays'] as num?)?.toInt() ?? 0,
+      totalDays: totalDaysFrom(out),
       unmarkedDays: UnmarkedDays.fromWire(
         _map(out['settings'])['unmarkedDays'],
       ),
@@ -246,6 +247,7 @@ class FirebasePayrollRepository implements PayrollRepository {
       staff: _staff(r, idKey: 'staffId'),
       hasStructure: r['hasStructure'] == true,
       workingDays: (c?['workingDays'] as num?)?.toInt() ?? 0,
+      totalDays: totalDaysFrom(c),
       paidDays: (c?['paidDays'] as num?)?.toDouble() ?? 0,
       unpaidDays: (c?['unpaidDays'] as num?)?.toDouble() ?? 0,
       netMinor: (c?['netMinor'] as num?)?.toInt() ?? 0,
@@ -329,6 +331,7 @@ class FirebasePayrollRepository implements PayrollRepository {
       canApprove: out['canApprove'] == true,
       canPay: out['canPay'] == true,
       allowSelfApproval: out['allowSelfApproval'] == true,
+      preparedByMe: out['preparedByMe'] == true,
     );
   }
 
@@ -367,6 +370,7 @@ class FirebasePayrollRepository implements PayrollRepository {
       baseGrossMinor: (p['baseGrossMinor'] as num?)?.toInt() ?? 0,
       unrecoveredDeductionMinor:
           (p['unrecoveredDeductionMinor'] as num?)?.toInt() ?? 0,
+      days: PayslipDocument.daysFrom(p['days']),
     );
   }
 
@@ -455,10 +459,14 @@ class FirebasePayrollRepository implements PayrollRepository {
     String period, {
     required bool acknowledgeWarnings,
     int? baseVersion,
+    bool selfReviewed = false,
+    String? reason,
   }) => _call('approvePayrollRun', {
     ..._scope(schoolId, branchId, period),
     'acknowledgeWarnings': acknowledgeWarnings,
     'baseVersion': ?baseVersion,
+    if (selfReviewed) 'selfReviewed': true,
+    'reason': ?reason,
   });
 
   @override

@@ -275,7 +275,7 @@ async function recordAdmissionFeePayment(ctx, uid, token, data) {
     const f = cur.data;
     if (f.status === 'CANCELLED') return { error: 'FAILED_PRECONDITION', reason: 'this fee was cancelled' };
     const parsed = validatePayment(data, { today: c.today, balance: balanceOf(f) });
-    if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(parsed.errors) };
+    if (parsed.errors) return a.invalidFields(parsed.errors);
     const v = parsed.value;
     const ayId = enquiry.data.academicYearId || 'none';
     const year = await receiptYear(tx, c, enquiry.data.academicYearId, c.today);

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:eazy_school_360/core/errors/app_failure.dart';
 import 'package:eazy_school_360/core/regional/regional_settings.dart';
 import 'package:eazy_school_360/features/authentication/domain/app_user.dart';
@@ -6,6 +8,8 @@ import 'package:eazy_school_360/features/authentication/domain/login_method.dart
 import 'package:eazy_school_360/features/authentication/domain/mfa.dart';
 import 'package:eazy_school_360/features/authentication/domain/phone_otp.dart';
 import 'package:eazy_school_360/features/school_setup/domain/branch.dart';
+import 'package:eazy_school_360/features/school_setup/domain/branch_status.dart';
+import 'package:eazy_school_360/features/school_setup/domain/branch_status_rules.dart';
 import 'package:eazy_school_360/features/school_setup/domain/school.dart';
 import 'package:eazy_school_360/features/school_setup/domain/school_repository.dart';
 import 'package:eazy_school_360/features/users/domain/user_profile.dart';
@@ -32,6 +36,9 @@ class FakeAuthRepository implements AuthRepository {
   /// when [requireMfa]; [validMfaCode] completes it (anything else is refused).
   bool requireMfa = false;
   String validMfaCode = '123456';
+
+  /// When set, password sign-in throws it (wrong password, rate limit ...).
+  Object? signInError;
   final List<String> mfaCodesTried = [];
 
   /// What [sessionSecurity] reports; by default a session that used a second
@@ -60,6 +67,7 @@ class FakeAuthRepository implements AuthRepository {
     required String password,
   }) async {
     if (requireMfa) throw const MfaRequiredException(_FakeMfaPending());
+    if (signInError != null) throw signInError!;
     _current = AppUser(uid: 'fake-uid', email: email);
     return _current!;
   }
@@ -176,8 +184,14 @@ class FakeSchoolRepository implements SchoolRepository {
   }) : schools = schools ?? {},
        branches = branches ?? {};
 
+  /// Logo bytes by URL; a URL not in the map reads as "no logo".
+  final Map<String, Uint8List> logos = {};
+
   @override
   Future<School?> getSchool(String schoolId) async => schools[schoolId];
+
+  @override
+  Future<Uint8List?> schoolLogoBytes(String logoUrl) async => logos[logoUrl];
 
   @override
   Future<Branch?> getBranch(String schoolId, String branchId) async =>
@@ -239,6 +253,47 @@ class FakeSchoolRepository implements SchoolRepository {
   @override
   Future<void> updateBranch(Branch branch, {required String updatedBy}) async {
     branches['${branch.schoolId}/${branch.branchId}'] = branch;
+  }
+
+  /// What [branchDeactivationImpact] reports; the reason of each status change.
+  BranchImpact impact = const BranchImpact();
+  final List<({String branchId, bool active, String reason})> statusChanges =
+      [];
+
+  @override
+  Future<BranchImpact> branchDeactivationImpact(
+    String schoolId,
+    String branchId,
+  ) async {
+    final all = branches.values.where((b) => b.schoolId == schoolId);
+    final branch = branches['$schoolId/$branchId'];
+    final block = branch == null
+        ? null
+        : BranchStatusRules.deactivationBlock(branch, all);
+    if (block != null) throw ValidationFailure(block);
+    return impact;
+  }
+
+  @override
+  Future<void> setBranchStatus(
+    String schoolId,
+    String branchId, {
+    required bool active,
+    required String reason,
+  }) async {
+    final key = '$schoolId/$branchId';
+    final branch = branches[key]!;
+    if (!active) {
+      final block = BranchStatusRules.deactivationBlock(
+        branch,
+        branches.values.where((b) => b.schoolId == schoolId),
+      );
+      if (block != null) throw ValidationFailure(block);
+    }
+    statusChanges.add((branchId: branchId, active: active, reason: reason));
+    branches[key] = branch.copyWith(
+      status: active ? BranchStatus.active : BranchStatus.inactive,
+    );
   }
 
   @override

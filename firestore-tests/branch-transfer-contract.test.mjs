@@ -152,8 +152,10 @@ test('transferredTo is writable once, only by the move; transferredFrom never ch
   // a moved student cannot be set ACTIVE again in the old branch (they would be enrolled twice)
   await assertFails(upd(P('north', 'students', 'stu-1'), { status: 'ACTIVE' }));
   await assertFails(upd(P('north', 'students', 'stu-1'), { status: 'LEFT' }));
-  // other edits (a correction to the notes) are fine
-  await assertSucceeds(upd(P('north', 'students', 'stu-1'), { statusChangeNotes: 'checked' }));
+  // STU-01-DEF-06: the status fields change only through changeStudentStatus
+  await assertFails(upd(P('north', 'students', 'stu-1'), { statusChangeNotes: 'checked' }));
+  // other edits (a corrected name) are fine
+  await assertSucceeds(upd(P('north', 'students', 'stu-1'), { firstName: 'Checked' }));
   await assertFails(upd(P('south', 'students', 'stu-1'), { transferredFrom: { branchId: 'north', studentId: 'x', admissionNumber: 'y' } }));
 });
 

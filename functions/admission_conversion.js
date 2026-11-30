@@ -93,7 +93,7 @@ async function convertToStudent(ctx, uid, token, data) {
   if (!a.isStr(enquiryId) || !a.ID.test(enquiryId)) return { error: 'INVALID_ARGUMENT', reason: 'enquiryId is required' };
   const today = a.civilToday(a.wall(ctx), await a.schoolZone(db, schoolId));
   const parsed = validateConversion(data.conversion, { today });
-  if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(parsed.errors) };
+  if (parsed.errors) return a.invalidFields(parsed.errors);
   const v = parsed.value;
   const b = branchRef(db, schoolId, branchId);
   const studentId = studentIdOf(enquiryId);
@@ -142,6 +142,9 @@ async function convertToStudent(ctx, uid, token, data) {
     const gender = v.gender || (app.student && app.student.gender) || null;
     if (!dateOfBirth) return { error: 'FAILED_PRECONDITION', reason: 'the date of birth is required to create the student' };
     if (!gender) return { error: 'FAILED_PRECONDITION', reason: 'the gender is required to create the student' };
+    // STU-01-DEF-03: the class age band of the class the child is placed in.
+    const age = await a.enquiryAgeCheck(db, { schoolId, branchId, uid, today, dobKey: dateOfBirth, academicYearId: v.academicYearId, classId: v.classId, firstName: (app.student || {}).firstName, overrideReason: data.conversion && data.conversion.ageOverrideReason, previous: app.ageCheck });
+    if (age.error) return age;
 
     // Fees: read the four fee records; unpaid balances need an explicit acceptance.
     const feeDocs = [];
@@ -205,6 +208,7 @@ async function convertToStudent(ctx, uid, token, data) {
       admissionDate, status: 'ACTIVE',
       currentAcademicYearId: v.academicYearId, currentClassId: v.classId, currentSectionId: v.sectionId, currentRollNumber: v.rollNumber,
       admissionEnquiryId: enquiryId,
+      ageOverrideReason: (age.ageCheck && age.ageCheck.overrideReason) || null,
       createdAt: now, updatedAt: now, createdBy: uid, updatedBy: uid,
     });
     tx.set(b.collection('students').doc(studentId).collection('academicRecords').doc(`r_${enquiryId}`), {

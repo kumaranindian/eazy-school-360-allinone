@@ -3,6 +3,7 @@ import '../../../leave/domain/leave_enums.dart';
 import '../../../leave/domain/leave_submission.dart';
 import '../../../leave/presentation/providers/leave_providers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/errors/error_mapper.dart';
@@ -103,6 +104,50 @@ class _StudentAttendanceState extends ConsumerState<_StudentAttendance> {
   /// A register asked for in the address is loaded once it is chosen.
   late bool _loadInitial = widget.initial.section != null;
 
+  /// ATT-01-OBS-02: a link opened while this page is showing (same route,
+  /// new `?date=&class=&section=`) moves the page to that register.
+  @override
+  void didUpdateWidget(covariant _StudentAttendance old) {
+    super.didUpdateWidget(old);
+    final i = widget.initial;
+    if (i == old.initial) return;
+    final current = (
+      year: _yearId,
+      classId: _classId,
+      section: _sectionId,
+      date: AttendanceDate.key(_date),
+    );
+    if (i == current) return;
+    setState(() {
+      if (i.year != null) _yearId = i.year;
+      _classId = i.classId ?? _classId;
+      _sectionId = i.section ?? _sectionId;
+      _date = _initialDate();
+      _register = null;
+      _sheet = null;
+      _loadInitial = i.section != null;
+    });
+  }
+
+  /// ATT-01-OBS-02: the address follows the register on screen, so a refresh
+  /// or a copied link opens the same one (no navigation, just the URL).
+  void _syncUrl() {
+    final uri = Uri(
+      path: '/attendance/students',
+      queryParameters: {
+        if (_yearId != null) 'year': _yearId!,
+        if (_classId != null) 'class': _classId!,
+        if (_sectionId != null) 'section': _sectionId!,
+        'date': AttendanceDate.key(_date),
+      },
+    );
+    try {
+      SystemNavigator.routeInformationUpdated(uri: uri, replace: true);
+    } catch (_) {
+      // not on a platform with an address bar
+    }
+  }
+
   DateTime _initialDate() {
     final key = widget.initial.date;
     if (key != null) {
@@ -185,6 +230,8 @@ class _StudentAttendanceState extends ConsumerState<_StudentAttendance> {
             dayKind: submit.dayKind,
             overrideReason: submit.overrideReason,
             actorId: widget.tenant.user.userId,
+            actorName: widget.tenant.user.name,
+            actorRole: widget.tenant.role.wireValue,
           ),
         );
   }
@@ -198,6 +245,7 @@ class _StudentAttendanceState extends ConsumerState<_StudentAttendance> {
     );
     if (picked != null) {
       setState(() => _date = AttendanceDate.dateOnly(picked));
+      _syncUrl();
       await _load();
     }
   }
@@ -381,6 +429,7 @@ class _StudentAttendanceState extends ConsumerState<_StudentAttendance> {
                       _register = null;
                       _sheet = null;
                     });
+                    _syncUrl();
                   },
                   narrow: narrow,
                 ),
@@ -398,6 +447,7 @@ class _StudentAttendanceState extends ConsumerState<_StudentAttendance> {
                       _register = null;
                       _sheet = null;
                     });
+                    _syncUrl();
                   },
                   narrow: narrow,
                 ),
@@ -412,6 +462,7 @@ class _StudentAttendanceState extends ConsumerState<_StudentAttendance> {
                       ? null
                       : (v) {
                           setState(() => _sectionId = v);
+                          _syncUrl();
                           _load();
                         },
                   narrow: narrow,

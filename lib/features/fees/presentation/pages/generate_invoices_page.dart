@@ -814,6 +814,10 @@ class _SkippedPanel extends StatelessWidget {
   const _SkippedPanel({required this.skipped});
 
   static String _hint(String reason) {
+    if (reason.startsWith('Already billed')) {
+      return 'Nothing to do: these students already have this period\'s '
+          'invoice (see Fees → Invoices).';
+    }
     if (reason.startsWith('No fees assigned')) {
       return 'Assign a fee structure to these students first '
           '(Fees → Assign).';

@@ -213,7 +213,9 @@ test('an account that already has a profile cannot self-signup a second school',
   await assertFails(setDoc(doc(existingAdmin, 'schools', 'school-second'), newSchoolDoc('school-second', 'existing-admin')));
 });
 
-test('a school admin can add a branch to their own school, not to another school', async () => {
+// Branches are created only by the saveBranch callable (contact checks,
+// SET-01-DEF-09); only the default branch of a self-signup batch is a client write.
+test('a school admin cannot add a branch directly, in their own school or another', async () => {
   await seed(async (db) => {
     await setDoc(doc(db, 'schools', SCHOOL_A), schoolDoc(SCHOOL_A, 'seed'));
     await setDoc(doc(db, 'schools', SCHOOL_B), schoolDoc(SCHOOL_B, 'seed'));
@@ -224,7 +226,7 @@ test('a school admin can add a branch to their own school, not to another school
   });
 
   const adminA = asUser('admin-a');
-  await assertSucceeds(setDoc(doc(adminA, 'schools', SCHOOL_A, 'branches', 'north'), branchDoc(SCHOOL_A, 'admin-a')));
+  await assertFails(setDoc(doc(adminA, 'schools', SCHOOL_A, 'branches', 'north'), branchDoc(SCHOOL_A, 'admin-a')));
   await assertFails(setDoc(doc(adminA, 'schools', SCHOOL_B, 'branches', 'north'), branchDoc(SCHOOL_B, 'admin-a')));
 });
 
@@ -369,7 +371,8 @@ test('a school admin cannot change their own school status (e.g. lift a platform
   });
   const adminA = asUser('admin-a');
   await assertFails(updateDoc(doc(adminA, 'schools', SCHOOL_A), { status: 'ACTIVE', updatedAt: serverTimestamp(), updatedBy: 'admin-a' }));
-  await assertSucceeds(updateDoc(doc(adminA, 'schools', SCHOOL_A), { name: 'Renamed', updatedAt: serverTimestamp(), updatedBy: 'admin-a' }));
+  // The logo stays a client write; profile fields go through saveSchoolProfile.
+  await assertSucceeds(updateDoc(doc(adminA, 'schools', SCHOOL_A), { logoUrl: 'https://example.com/logo.png', updatedAt: serverTimestamp(), updatedBy: 'admin-a' }));
 });
 
 test('audit fields cannot be forged on create or update', async () => {
@@ -710,7 +713,9 @@ test('holidays: School A admin cannot write into School B\'s calendar', async ()
   });
 
   const adminA = asUser('admin-a');
-  await assertSucceeds(
+  // Holidays are written only by the saveHoliday callable (SET-01-DEF-06),
+  // so even the school's own admin is refused a direct write now.
+  await assertFails(
     setDoc(
       doc(adminA, 'schools', SCHOOL_A, 'branches', MAIN, 'academicYears', yearId, 'holidays', 'h1'),
       holidayDoc({ schoolId: SCHOOL_A, branchId: MAIN, academicYearId: yearId, createdBy: 'admin-a' }),
@@ -936,7 +941,7 @@ test('a branch admin of Branch North cannot read or write a student in Branch So
   );
 });
 
-test('academic records: admin can create/close them; a placement change never edits classId/sectionId in place', async () => {
+test('academic records: a main placement is opened/closed only by the callables; extra classes stay with the app', async () => {
   let yearId;
   await seed(async (db) => {
     const result = await seedFullStructure(db, { schoolId: SCHOOL_A, branchId: MAIN, adminUid: 'admin-a' });
@@ -948,17 +953,22 @@ test('academic records: admin can create/close them; a placement change never ed
   });
 
   const adminA = asUser('admin-a');
+  const rec = (id) => doc(adminA, 'schools', SCHOOL_A, 'branches', MAIN, 'students', 'student-1', 'academicRecords', id);
+  const base = academicRecordDoc({ schoolId: SCHOOL_A, branchId: MAIN, studentId: 'student-1', academicYearId: yearId, createdBy: 'admin-a' });
+  // STU-01-DEF-05/06: a new main placement for an existing student is a callable...
+  await assertFails(setDoc(rec('record-1'), base));
+  // ...an extra class is not.
+  await assertSucceeds(setDoc(rec('extra-1'), { ...base, kind: 'EXTRA' }));
   await assertSucceeds(
-    setDoc(
-      doc(adminA, 'schools', SCHOOL_A, 'branches', MAIN, 'students', 'student-1', 'academicRecords', 'record-1'),
-      academicRecordDoc({ schoolId: SCHOOL_A, branchId: MAIN, studentId: 'student-1', academicYearId: yearId, createdBy: 'admin-a' }),
-    ),
+    updateDoc(rec('extra-1'), { status: 'COMPLETED', endDate: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: 'admin-a' }),
   );
-  // Closing a record (status/endDate only) is allowed...
-  await assertSucceeds(
-    updateDoc(doc(adminA, 'schools', SCHOOL_A, 'branches', MAIN, 'students', 'student-1', 'academicRecords', 'record-1'), {
-      status: 'COMPLETED', endDate: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: 'admin-a',
-    }),
+  // Closing a main placement from the app is refused (changeStudentStatus /
+  // transferStudentPlacement close it with the student in one transaction).
+  await seed(async (db) => {
+    await setDoc(doc(db, 'schools', SCHOOL_A, 'branches', MAIN, 'students', 'student-1', 'academicRecords', 'record-1'), base);
+  });
+  await assertFails(
+    updateDoc(rec('record-1'), { status: 'COMPLETED', endDate: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: 'admin-a' }),
   );
   // ...but editing the placement itself (classId) in place is not — a
   // transfer must create a NEW record instead (brief §6).

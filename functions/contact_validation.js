@@ -28,4 +28,67 @@ function isPhone(value) {
   return PHONE.test(p) && digits >= 7 && digits <= 15;
 }
 
-module.exports = { isEmail, isPhone };
+// ---- Country-aware checks (SET-01-DEF-05 / DEF-09, STU-01-DEF-04) ----------
+// Mirrors `Validators.phone` / `Validators.normalizePhone` / `Validators.postalCode`
+// / `Validators.website` in lib/core/validators/validators.dart. India (the school's
+// countryCode, Regional settings) is strict; other countries keep the loose check.
+
+const IN_PHONE_CHARS = /^\+?[0-9\s\-()]+$/;
+
+/**
+ * An Indian mobile or landline (with STD code): 10 digits not starting with 0,
+ * optionally after +91; spaces, hyphens and brackets are ignored. Returns the
+ * normalised `+91XXXXXXXXXX`, or null when it is not one.
+ */
+function indianPhone(value) {
+  if (typeof value !== 'string') return null;
+  const v = value.trim();
+  if (!IN_PHONE_CHARS.test(v)) return null;
+  let digits = v.replace(/\D/g, '');
+  if (v.startsWith('+')) {
+    if (!digits.startsWith('91')) return null;
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1); // the trunk prefix: 098765 43210
+  }
+  return /^[1-9][0-9]{9}$/.test(digits) ? `+91${digits}` : null;
+}
+
+/**
+ * A phone field as stored: `{ value }` (null for empty) or `{ error }`.
+ * India: normalised to +91XXXXXXXXXX. Elsewhere: the loose isPhone check, trimmed.
+ */
+function normalizePhone(value, countryCode) {
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) return { value: null };
+  if (typeof value !== 'string') return { error: 'Enter a valid phone number.' };
+  if (countryCode === 'IN') {
+    const n = indianPhone(value);
+    return n ? { value: n } : { error: 'Enter a 10-digit phone number (optionally starting with +91).' };
+  }
+  return isPhone(value) ? { value: value.trim() } : { error: 'Enter a valid phone number.' };
+}
+
+/** A postal code: India exactly 6 digits not starting with 0; elsewhere 3-10 letters, digits, spaces or hyphens. */
+function isPostalCode(value, countryCode) {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (countryCode === 'IN') return /^[1-9][0-9]{5}$/.test(v);
+  return /^[A-Za-z0-9][A-Za-z0-9 -]{1,8}[A-Za-z0-9]$/.test(v);
+}
+
+/** An http(s) URL with a dotted host and no spaces. */
+function isWebsite(value) {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (v.length > 2048 || /\s/.test(v)) return false;
+  let url;
+  try {
+    url = new URL(v);
+  } catch (_) {
+    return false;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  return /^([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/.test(url.hostname);
+}
+
+module.exports = { isEmail, isPhone, indianPhone, normalizePhone, isPostalCode, isWebsite };

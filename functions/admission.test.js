@@ -299,3 +299,56 @@ test('formatNumber pads to five digits and grows beyond', () => {
   assert.strictEqual(a.formatNumber('ENQ', 2026, 7), 'ENQ-2026-00007');
   assert.strictEqual(a.formatNumber('APP', 2026, 123456), 'APP-2026-123456');
 });
+
+// ---- age band (STU-01-DEF-03, ADM-01-DEF-01) -------------------------------
+
+const withGrade1 = () => seed({
+  'schools/sA/branches/b1/academicYears/ay1': { name: '2026-27', startDateKey: '2026-06-01', endDateKey: '2027-05-31' },
+  'schools/sA/branches/b1/academicYears/ay1/classes/c1': { name: 'Grade 1', status: 'ACTIVE' },
+});
+
+test('ADM-01-DEF-01: a child born today is refused for Grade 1', async () => {
+  const db = fakeDb(withGrade1());
+  const r = await create(db, 'adminA', { enquiry: enquiry({ student: { firstName: 'Asha', dateOfBirth: '2026-11-07' } }) });
+  assert.strictEqual(r.error, 'INVALID_ARGUMENT');
+  assert.deepStrictEqual(r.keys, ['student.dateOfBirth']);
+  assert.match(r.reason, /at least 2 years old \(born on or before 07\/11\/2024\)/);
+});
+
+test('ADM-01-DEF-01: outside the class band needs an override reason, which is stored', async () => {
+  const db = fakeDb(withGrade1());
+  const young = enquiry({ student: { firstName: 'Asha', dateOfBirth: '2023-01-10' } });
+  const r = await create(db, 'adminA', { enquiry: young });
+  assert.strictEqual(r.error, 'FAILED_PRECONDITION');
+  assert.deepStrictEqual(r.keys, ['AGE_OUT_OF_RANGE']);
+  assert.strictEqual(r.reason, 'Asha will be 3y 2m on 31/03/2026; Grade 1 needs 5–7 years.');
+  const ok = await create(db, 'adminA', { enquiry: { ...young, ageOverrideReason: 'Assessed as ready' } });
+  assert.ifError(ok.error);
+  const saved = doc(db, ok.result.id);
+  assert.strictEqual(saved.ageCheck.overrideReason, 'Assessed as ready');
+  assert.strictEqual(saved.ageCheck.overriddenBy, 'adminA');
+  assert.strictEqual(saved.ageCheck.age, 3);
+  // An edit that keeps the child and class keeps the reason.
+  const edit = await a.updateEnquiry(ctx(db), 'adminA', undefined, { schoolId: 'sA', branchId: 'b1', enquiryId: ok.result.id, enquiry: young });
+  assert.ifError(edit.error);
+  assert.strictEqual(doc(db, ok.result.id).ageCheck.overrideReason, 'Assessed as ready');
+  // In range: no check stored.
+  const fine = await create(db, 'adminA', { enquiry: enquiry({ guardians: [{ name: 'Ravi K', phone: '+91 91234 56789' }] }) });
+  assert.strictEqual(doc(db, fine.result.id).ageCheck, null);
+});
+
+// ---- readable errors (ADM-01-OBS-01) ----------------------------------------
+
+test('ADM-01-OBS-01: an invalid mobile or email names the field, never "guardians.0.phone"', async () => {
+  const db = fakeDb(seed());
+  const r = await create(db, 'adminA', { enquiry: enquiry({ guardians: [{ name: 'Meena Nair', phone: '12345', email: 'meena@' }] }) });
+  assert.strictEqual(r.error, 'INVALID_ARGUMENT');
+  assert.deepStrictEqual(r.keys.sort(), ['guardians.0.email', 'guardians.0.phone']);
+  assert.match(r.reason, /Guardian 1 · Mobile: enter a 10-digit mobile number/);
+  assert.match(r.reason, /Guardian 1 · Email: enter a valid email address/);
+  assert.doesNotMatch(r.reason, /guardians\./);
+  // +91 and the trunk 0 are fine.
+  for (const phone of ['+91 98765 43210', '098765 43210', '9876543210']) {
+    assert.ifError((await create(fakeDb(seed()), 'adminA', { enquiry: enquiry({ guardians: [{ name: 'Meena Nair', phone }] }) })).error, phone);
+  }
+});

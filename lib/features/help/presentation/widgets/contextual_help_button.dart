@@ -21,6 +21,16 @@ class ContextualHelpButton extends ConsumerWidget {
     }
     final guide = manualCatalog.forPath(path, tenant.can);
     return IconButton(
+      key: const ValueKey('contextual-help'),
+      // SET-01-DEF-08: its own 48x48 target, never larger, so it cannot
+      // reach over a page's primary action (the phone bar packs the other
+      // icons at 40).
+      style: IconButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        fixedSize: const Size(48, 48),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
       icon: const Icon(Icons.help_outline),
       tooltip: guide == null ? 'Help & user manual' : 'Help: ${guide.title}',
       onPressed: () => context.go(

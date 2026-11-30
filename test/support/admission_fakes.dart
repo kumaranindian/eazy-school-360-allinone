@@ -211,6 +211,7 @@ class FakeAdmissionRepository implements AdmissionRepository {
   final List<({String id, String decision, String? reason, int? base})>
   documentDecisions = [];
   final List<({String id, String? reason})> removedDocuments = [];
+  final List<({String type, String? note})> inPersonDocuments = [];
   Object? confirmFailsWith;
 
   final List<AdmissionActivity> activities;
@@ -876,6 +877,18 @@ class FakeAdmissionRepository implements AdmissionRepository {
   }) async {
     _maybeFail();
     removedDocuments.add((id: documentId, reason: reason));
+  }
+
+  @override
+  Future<void> recordDocumentInPerson({
+    required String schoolId,
+    required String branchId,
+    required String enquiryId,
+    required String documentType,
+    String? note,
+  }) async {
+    _maybeFail();
+    inPersonDocuments.add((type: documentType, note: note));
   }
 }
 

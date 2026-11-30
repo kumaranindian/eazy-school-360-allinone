@@ -120,6 +120,38 @@ void main() {
       );
     });
 
+    test(
+      'FEE-01-DEF-03: everyone already billed reads "Already billed for ..."',
+      () {
+        final f = _fee('TUITION');
+        final a = _assign(f);
+        final period = BillingPeriod.monthly(2026, 11);
+        final charge =
+            '${a.assignmentId}__${BillingPeriod.chargeKeyFor(f.frequency, period.key)}';
+        for (final selected in <Set<String>?>[null, const {}]) {
+          final plan = InvoicePlanner.plan(
+            students: const [_student],
+            assignmentsByStudent: {
+              '1': [BillableAssignment(a, f)],
+            },
+            period: period,
+            academicYearId: 'y26',
+            issueDateKey: '2026-11-01',
+            existingChargeIds: {charge},
+            existingInvoiceIds: const {},
+            addDays: (k, d) => k,
+            // The page passes no fee heads when nothing is left to bill.
+            selectedStructureIds: selected,
+          );
+          expect(
+            plan.skipped.single.reason,
+            'Already billed for ${period.label}',
+            reason: 'selected: $selected',
+          );
+        }
+      },
+    );
+
     test('not yet effective on the issue date', () {
       expect(
         _why(_fee('LAB', from: '2027-01-01')),

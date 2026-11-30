@@ -104,7 +104,8 @@ class _Mine extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.all(AppSpacing.md),
             children: [
-              if (scope.role == UserRole.teacher) _ContactCard(scope: scope),
+              if (scope.role == UserRole.teacher)
+                ParentMessagesSwitch(scope: scope),
               Wrap(
                 spacing: AppSpacing.sm,
                 children: [
@@ -249,19 +250,22 @@ class _Reported extends ConsumerWidget {
   }
 }
 
-/// A teacher's opt-in: "parents of my sections may message me". Parents find
-/// only teachers who have switched this on. What it publishes is where the
-/// teacher teaches (their assignment keys) and their name — the security
-/// rules still check the real assignment on every conversation.
-class _ContactCard extends ConsumerStatefulWidget {
+/// "Accept messages from parents" (PAR-01-TC-22), on the teacher's Messages
+/// screen and profile. Class teachers accept them by default (school setting,
+/// kept by the server from the assignments); switching it on also opens the
+/// teacher's subjects, switching it off is the teacher's opt-out. What it
+/// publishes is where the teacher teaches and their name — the security rules
+/// still check the real assignment on every conversation.
+class ParentMessagesSwitch extends ConsumerStatefulWidget {
   final NotificationScope scope;
-  const _ContactCard({required this.scope});
+  const ParentMessagesSwitch({super.key, required this.scope});
 
   @override
-  ConsumerState<_ContactCard> createState() => _ContactCardState();
+  ConsumerState<ParentMessagesSwitch> createState() =>
+      _ParentMessagesSwitchState();
 }
 
-class _ContactCardState extends ConsumerState<_ContactCard> {
+class _ParentMessagesSwitchState extends ConsumerState<ParentMessagesSwitch> {
   bool? _enabled;
   bool _busy = false;
   String? _error;
@@ -338,9 +342,10 @@ class _ContactCardState extends ConsumerState<_ContactCard> {
               userId: scope.userId,
               name: staff.displayName,
               enabled: on,
-              sectionKeys: sections.toList(),
-              scopes: scopes,
-              subjectNames: names,
+              sectionKeys: on ? sections.toList() : const [],
+              scopes: on ? scopes : const [],
+              subjectNames: on ? names : const {},
+              choice: on ? 'ON' : 'OFF',
             ),
           );
       if (mounted) setState(() => _enabled = on);
@@ -381,17 +386,19 @@ class _ContactCardState extends ConsumerState<_ContactCard> {
       builder: (context, snap) {
         final on = _enabled ?? snap.data ?? false;
         return SectionCard(
-          title: 'Parent messages',
+          title: 'Messages from parents',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SwitchListTile(
+                key: const ValueKey('accept-parent-messages'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Let parents of my sections message me'),
+                title: const Text('Accept messages from parents'),
                 subtitle: const Text(
-                  'Only parents of students you teach (or are class teacher '
-                  'of) can start a conversation. You can switch this off at '
-                  'any time; existing conversations stay.',
+                  'As a class teacher this is on unless you switch it off. '
+                  'On: parents of students you teach or lead can start a '
+                  'conversation. You can switch it off at any time; existing '
+                  'conversations stay.',
                 ),
                 value: on,
                 onChanged:

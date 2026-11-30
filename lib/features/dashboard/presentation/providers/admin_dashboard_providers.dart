@@ -5,6 +5,8 @@ import '../../../../core/regional/school_time.dart';
 import '../../../academic_setup/domain/academic_year.dart';
 import '../../../academic_setup/domain/academic_year_status.dart';
 import '../../../academic_setup/presentation/providers/academic_structure_providers.dart';
+import '../../../academic_setup/presentation/providers/calendar_providers.dart';
+import '../../../attendance/domain/attendance_calendar.dart';
 import '../../../attendance/domain/attendance_date.dart';
 import '../../../attendance/presentation/providers/attendance_providers.dart';
 import '../../../fees/presentation/providers/fee_providers.dart';
@@ -67,9 +69,30 @@ final attendanceTodayProvider = FutureProvider.autoDispose
             academicYearId: year.academicYearId,
             dateKey: SchoolTime.todayKey(),
           );
+      // ATT-01-OBS-04: on a holiday or weekly off nothing is pending.
+      String? noSchool;
+      try {
+        final week = await ref.watch(workingDaysProvider(key).future);
+        final entries = await ref.watch(
+          holidaysProvider((
+            schoolId: key.schoolId,
+            branchId: key.branchId,
+            academicYearId: year.academicYearId,
+          )).future,
+        );
+        final info = AttendanceCalendar.evaluate(
+          date: SchoolTime.today(),
+          workingDays: week,
+          calendarEntries: entries,
+        );
+        if (!info.isSchoolDay) noSchool = info.description;
+      } catch (_) {
+        noSchool = null; // unknown calendar: show the registers as usual
+      }
       return AttendanceToday.from(
         expectedStudents: expected,
         registers: registers,
+        noSchoolLabel: noSchool,
       );
     });
 

@@ -132,26 +132,27 @@ test('weekly offs: staff and a family with a child here read them; others do not
 
 // -------------------------------------------------------------- holidays
 
-test('holidays: an admin adds a single day, a vacation and a festival', async () => {
-  const admin = db('hc-br-north');
-  await assertSucceeds(setDoc(holRef(admin, 'one'), holiday('hc-br-north')));
-  await assertSucceeds(setDoc(holRef(admin, 'vac'), holiday('hc-br-north', {
-    name: 'Summer vacation', type: 'VACATION', date: new Date('2026-05-04T00:00:00Z'), endDate: new Date('2026-06-14T00:00:00Z'),
-  })));
-  await assertSucceeds(setDoc(holRef(admin, 'fest'), holiday('hc-br-north', { name: 'Diwali', type: 'FESTIVAL', endDate: null })));
-  await assertSucceeds(setDoc(holRef(db('hc-school-admin'), 'swd'), holiday('hc-school-admin', {
-    name: 'Make-up day', type: 'SPECIAL_WORKING_DAY',
-  })));
+// SET-01-DEF-06: a holiday must fall inside its academic year, which the
+// rules cannot check cheaply, so holidays are written ONLY by the saveHoliday
+// callable (functions/school_setup.js; its rules are tested in
+// functions/school_setup.test.js). A client write is refused even for an admin
+// and even for a well-formed document.
+test('holidays: even an admin cannot create one directly (saveHoliday callable only)', async () => {
+  for (const uid of ['hc-br-north', 'hc-school-admin']) {
+    const admin = db(uid);
+    await assertFails(setDoc(holRef(admin, `one-${uid}`), holiday(uid)));
+    await assertFails(setDoc(holRef(admin, `vac-${uid}`), holiday(uid, {
+      name: 'Summer vacation', type: 'VACATION', date: new Date('2026-05-04T00:00:00Z'), endDate: new Date('2026-06-14T00:00:00Z'),
+    })));
+  }
 });
 
-test('holidays: a range must end on or after it starts and stay within a year', async () => {
+test('holidays: an out-of-range or backwards entry is refused too', async () => {
   const admin = db('hc-br-north');
   const h = (id, o) => setDoc(holRef(admin, id), holiday('hc-br-north', o));
-  await assertSucceeds(h('same-day', { endDate: new Date('2026-08-12T00:00:00Z') }));
   await assertFails(h('backwards', { endDate: new Date('2026-08-11T00:00:00Z') }));
-  await assertSucceeds(h('year', { endDate: new Date('2027-08-12T00:00:00Z') })); // 365 days apart = 366 days inclusive
   await assertFails(h('too-long', { endDate: new Date('2027-08-13T00:00:00Z') }));
-  await assertFails(h('not-a-date', { endDate: 'tomorrow' }));
+  await assertFails(h('outside-year', { date: new Date('2027-07-15T00:00:00Z') }));
 });
 
 test('holidays: malformed documents are refused', async () => {
@@ -167,17 +168,14 @@ test('holidays: malformed documents are refused', async () => {
   await assertFails(h('other-school', { schoolId: B }));
 });
 
-test('holidays: editing a range, and removing one by making it inactive', async () => {
-  const admin = db('hc-br-north');
+test('holidays: an existing one cannot be edited or deactivated directly (callable only)', async () => {
   await env.withSecurityRulesDisabled(async (c) => setDoc(holRef(c.firestore(), 'edit'), holiday('seed')));
-  const edit = (o) => updateDoc(holRef(admin, 'edit'), { ...o, updatedAt: serverTimestamp(), updatedBy: 'hc-br-north' });
-  await assertSucceeds(edit({ endDate: new Date('2026-08-14T00:00:00Z'), type: 'VACATION' }));
-  await assertFails(edit({ endDate: new Date('2026-08-01T00:00:00Z') })); // before the start
-  await assertSucceeds(edit({ status: 'INACTIVE' }));
-  await assertSucceeds(edit({ status: 'ACTIVE' })); // restored
-  await assertFails(edit({ status: 'DELETED' }));
-  await assertFails(edit({ schoolId: B })); // not an editable field
-  await assertFails(edit({ academicYearId: 'y2' }));
+  for (const uid of ['hc-br-north', 'hc-school-admin']) {
+    const edit = (o) => updateDoc(holRef(db(uid), 'edit'), { ...o, updatedAt: serverTimestamp(), updatedBy: uid });
+    await assertFails(edit({ endDate: new Date('2026-08-14T00:00:00Z'), type: 'VACATION' }));
+    await assertFails(edit({ status: 'INACTIVE' }));
+    await assertFails(edit({ name: 'Renamed' }));
+  }
 });
 
 test('holidays: they are never deleted', async () => {

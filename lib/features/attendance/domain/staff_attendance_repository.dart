@@ -17,6 +17,10 @@ class SaveStaffRegisterRequest {
   final String? overrideReason;
   final String actorId;
 
+  /// ATT-01-OBS-03: who, as shown in the correction history.
+  final String? actorName;
+  final String? actorRole;
+
   const SaveStaffRegisterRequest({
     required this.schoolId,
     required this.branchId,
@@ -28,6 +32,8 @@ class SaveStaffRegisterRequest {
     this.dayKind = CalendarDayKind.workingDay,
     this.overrideReason,
     required this.actorId,
+    this.actorName,
+    this.actorRole,
   });
 }
 

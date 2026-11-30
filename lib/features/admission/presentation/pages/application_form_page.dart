@@ -2,6 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/tenant/school_country.dart';
+import '../../../../core/validators/validators.dart';
+import '../../../../shared/forms/server_field_errors.dart';
+import '../../../../core/errors/app_failure.dart';
+import '../../../academic_setup/presentation/widgets/age_override_dialog.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/regional/school_time.dart';
@@ -31,6 +36,16 @@ class ApplicationFormPage extends ConsumerStatefulWidget {
 
 class _ApplicationFormPageState extends ConsumerState<ApplicationFormPage> {
   final _form = GlobalKey<FormState>();
+
+  /// Server refusals shown under their field (ADM-01-OBS-01).
+  final _serverErrors = ServerFieldErrors();
+  static const _serverFields = [
+    'guardians.0.name',
+    'guardians.0.phone',
+    'guardians.0.email',
+    'guardians.1.name',
+    'guardians.1.phone',
+  ];
   final _first = TextEditingController();
   final _last = TextEditingController();
   final _g1Name = TextEditingController();
@@ -145,9 +160,13 @@ class _ApplicationFormPageState extends ConsumerState<ApplicationFormPage> {
       previousSchool: _t(_prevSchool),
       previousClass: _t(_prevClass),
       specialRequirements: _t(_special),
+      ageOverrideReason: _ageReason,
     ),
     submissionNotes: _t(_notes),
   );
+
+  /// STU-01-DEF-03 / ADM-01-DEF-01: asked when the server refuses the age.
+  String? _ageReason;
 
   Future<void> _save(
     String schoolId,
@@ -169,6 +188,20 @@ class _ApplicationFormPageState extends ConsumerState<ApplicationFormPage> {
       context.pop();
     } else {
       final err = ref.read(admissionWriteControllerProvider).error;
+      if (err is ValidationFailure && err.keys.contains('AGE_OUT_OF_RANGE')) {
+        final reason = await showAgeOverrideDialog(
+          context,
+          warning: err.message,
+          initialReason: _ageReason,
+        );
+        if (reason == null || !mounted) return;
+        _ageReason = reason;
+        return _save(schoolId, branchId, a);
+      }
+      if (_serverErrors.apply(err, _serverFields)) {
+        _form.currentState?.validate();
+        return;
+      }
       context.showSnackBar(
         err == null ? 'Could not save the application.' : userMessageFor(err),
         isError: true,
@@ -248,13 +281,30 @@ class _ApplicationFormPageState extends ConsumerState<ApplicationFormPage> {
           bool required = false,
           TextInputType? type,
           int maxLines = 1,
-        }) => TextFormField(
-          controller: c,
-          decoration: InputDecoration(labelText: required ? '$label *' : label),
-          keyboardType: type,
-          maxLines: maxLines,
-          validator: required ? (v) => _required(v, label) : null,
-        );
+          String? Function(String?)? validator,
+          String? serverKey,
+        }) {
+          final own =
+              validator ??
+              (required ? (String? v) => _required(v, label) : null);
+          return TextFormField(
+            key: serverKey == null ? null : ValueKey('application-$serverKey'),
+            controller: c,
+            decoration: InputDecoration(
+              labelText: required ? '$label *' : label,
+              errorMaxLines: 3,
+            ),
+            keyboardType: type,
+            maxLines: maxLines,
+            onChanged: serverKey == null
+                ? null
+                : (_) => _serverErrors.clear(serverKey),
+            validator: serverKey == null
+                ? own
+                : _serverErrors.wrap(serverKey, own),
+          );
+        }
+
         final today = SchoolTime.today();
 
         return Scaffold(
@@ -314,7 +364,12 @@ class _ApplicationFormPageState extends ConsumerState<ApplicationFormPage> {
                                                   firstDate: DateTime(
                                                     today.year - 25,
                                                   ),
-                                                  lastDate: today,
+                                                  // At least 2 years old.
+                                                  lastDate: DateTime(
+                                                    today.year - 2,
+                                                    today.month,
+                                                    today.day,
+                                                  ),
                                                 );
                                             if (picked != null) {
                                               setState(
@@ -445,21 +500,43 @@ class _ApplicationFormPageState extends ConsumerState<ApplicationFormPage> {
                                     ),
                                     const SizedBox(height: 12),
                                     two(
-                                      field(_g1Name, 'Name', required: true),
+                                      field(
+                                        _g1Name,
+                                        'Name',
+                                        required: true,
+                                        serverKey: 'guardians.0.name',
+                                      ),
                                       field(_g1Relation, 'Relationship'),
                                     ),
                                     const SizedBox(height: 12),
                                     two(
+                                      // ADM-01-OBS-01: the shared phone and
+                                      // email rules, before submitting.
                                       field(
                                         _g1Phone,
                                         'Mobile',
                                         required: true,
                                         type: TextInputType.phone,
+                                        serverKey: 'guardians.0.phone',
+                                        validator: (v) =>
+                                            (v ?? '').trim().isEmpty
+                                            ? 'Mobile is required'
+                                            : Validators.phone(
+                                                v,
+                                                countryCode: schoolCountryCode(
+                                                  ref,
+                                                ),
+                                              ),
                                       ),
                                       field(
                                         _g1Email,
                                         'Email',
                                         type: TextInputType.emailAddress,
+                                        serverKey: 'guardians.0.email',
+                                        validator: (v) =>
+                                            (v ?? '').trim().isEmpty
+                                            ? null
+                                            : Validators.email(v),
                                       ),
                                     ),
                                     const SizedBox(height: 16),
@@ -471,11 +548,20 @@ class _ApplicationFormPageState extends ConsumerState<ApplicationFormPage> {
                                     ),
                                     const SizedBox(height: 8),
                                     two(
-                                      field(_g2Name, 'Name'),
+                                      field(
+                                        _g2Name,
+                                        'Name',
+                                        serverKey: 'guardians.1.name',
+                                      ),
                                       field(
                                         _g2Phone,
                                         'Mobile',
                                         type: TextInputType.phone,
+                                        serverKey: 'guardians.1.phone',
+                                        validator: (v) => Validators.phone(
+                                          v,
+                                          countryCode: schoolCountryCode(ref),
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(height: 16),

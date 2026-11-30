@@ -16,6 +16,8 @@ import '../../../academic_setup/presentation/providers/academic_structure_provid
 import '../../../attendance/domain/attendance_date.dart';
 import '../../../staff/presentation/providers/staff_providers.dart';
 import '../../domain/leave_application.dart';
+import '../../domain/leave_balance.dart';
+import '../../domain/leave_type.dart';
 import '../../domain/leave_enums.dart';
 import '../../domain/leave_repositories.dart';
 import '../../domain/leave_units.dart';
@@ -383,9 +385,12 @@ class _LeaveApplicationDetailState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // LV-01 remark: no pay label on student leave.
                       row(
                         'Leave type',
-                        '${a.typeName} (${a.payType.displayName})',
+                        a.kind == LeaveKind.staff
+                            ? '${a.typeName} (${a.payType.displayName})'
+                            : a.typeName,
                       ),
                       row(
                         'Dates',
@@ -416,6 +421,11 @@ class _LeaveApplicationDetailState
                   ),
                 ),
               ),
+              // LV-01-OBS-02: what the approver needs before deciding.
+              if (isReviewer && a.status == LeaveStatus.pending) ...[
+                const SizedBox(height: AppSpacing.md),
+                LeaveReviewInsight(application: a),
+              ],
               if (a.attachments.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.md),
                 Text('Documents', style: theme.textTheme.titleSmall),
@@ -496,4 +506,141 @@ class _LeaveApplicationDetailState
 abstract final class LeavePathsLabel {
   static String describe(LeaveApplication a) =>
       '${a.subjectName} · ${leaveRange(a)}${leaveSession(a.halfDay)}';
+}
+
+/// LV-01-OBS-02: for a pending application, "Available before: 2 · This
+/// request: 1 · After: 1" (staff leave with a balance) and the other leave
+/// on the same dates: the same class and section for a student, the branch's
+/// staff for staff leave.
+class LeaveReviewInsight extends ConsumerWidget {
+  final LeaveApplication application;
+  const LeaveReviewInsight({super.key, required this.application});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final a = application;
+    final theme = Theme.of(context);
+    final isStaff = a.kind == LeaveKind.staff;
+    String? balanceLine;
+    if (isStaff && a.academicYearId != null) {
+      final balances = ref
+          .watch(
+            staffLeaveBalancesProvider((
+              schoolId: a.schoolId,
+              branchId: a.branchId,
+              staffId: a.subjectId,
+              academicYearId: a.academicYearId!,
+            )),
+          )
+          .value;
+      final types =
+          ref
+              .watch(
+                leaveTypesProvider((
+                  schoolId: a.schoolId,
+                  branchId: a.branchId,
+                  kind: LeaveKind.staff,
+                )),
+              )
+              .value ??
+          const <LeaveType>[];
+      final type = types.where((t) => t.typeId == a.typeId).firstOrNull;
+      final balance =
+          balances?.where((b) => b.typeId == a.typeId).firstOrNull ??
+          (type != null && type.tracksBalance
+              ? LeaveBalance.fromPolicy(
+                  schoolId: a.schoolId,
+                  branchId: a.branchId,
+                  staffId: a.subjectId,
+                  type: type,
+                  academicYearId: a.academicYearId!,
+                  leaveYearStartKey: a.leaveYearStartKey ?? a.startDateKey,
+                )
+              : null);
+      if (balance != null) {
+        balanceLine = LeaveReviewText.balance(
+          available: LeaveBalanceMath.figures(
+            balance: balance,
+            todayKey: AttendanceDate.key(SchoolTime.wallNow()),
+          ).available,
+          requestUnits: a.units,
+        );
+      }
+    }
+    final overlaps =
+        ref
+            .watch(
+              leaveCalendarProvider((
+                schoolId: a.schoolId,
+                branchId: a.branchId,
+                kind: a.kind,
+                fromKey: a.startDateKey,
+                toKey: a.endDateKey,
+                classId: isStaff ? null : a.classId,
+                sectionId: isStaff ? null : a.sectionId,
+                subjectId: null,
+              )),
+            )
+            .value ??
+        const <LeaveCalendarEntry>[];
+    final others = LeaveReviewText.overlapping(overlaps, a);
+    return Card(
+      key: const ValueKey('leave-review-insight'),
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Before you decide', style: theme.textTheme.titleSmall),
+            const SizedBox(height: AppSpacing.xs),
+            if (balanceLine != null)
+              Text(balanceLine, key: const ValueKey('leave-review-balance')),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              others.isEmpty
+                  ? (isStaff
+                        ? 'No other staff are on leave on these dates.'
+                        : 'No one else in this section is on leave on these dates.')
+                  : (isStaff
+                        ? 'Other staff on leave on these dates:'
+                        : 'Others in this section on leave on these dates:'),
+              style: theme.textTheme.bodySmall,
+            ),
+            for (final o in others)
+              Text(
+                '• ${o.subjectName} · ${LeaveReviewText.range(o)}',
+                style: theme.textTheme.bodySmall,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The pure text of [LeaveReviewInsight] (tested without widgets).
+abstract final class LeaveReviewText {
+  static String balance({required int available, required int requestUnits}) =>
+      'Available before: ${LeaveUnits.format(available)} · '
+      'This request: ${LeaveUnits.format(requestUnits)} · '
+      'After: ${LeaveUnits.format(available - requestUnits)}';
+
+  /// Active entries of other people that share at least one date.
+  static List<LeaveCalendarEntry> overlapping(
+    List<LeaveCalendarEntry> entries,
+    LeaveApplication a,
+  ) => [
+    for (final e in entries)
+      if (e.active &&
+          e.applicationId != a.applicationId &&
+          e.subjectId != a.subjectId &&
+          e.startDateKey.compareTo(a.endDateKey) <= 0 &&
+          e.endDateKey.compareTo(a.startDateKey) >= 0)
+        e,
+  ];
+
+  static String range(LeaveCalendarEntry e) => e.startDateKey == e.endDateKey
+      ? SchoolTime.formatKey(e.startDateKey)
+      : '${SchoolTime.formatKey(e.startDateKey)} – ${SchoolTime.formatKey(e.endDateKey)}';
 }

@@ -447,6 +447,62 @@ void main() {
       expect(repo.runArgs.single['ack'], isFalse);
     });
 
+    testWidgets('FEE-05-DEF-03: the preparer sees Approve disabled, with why', (
+      tester,
+    ) async {
+      final repo = _repoWith(_run(RunStatus.calculated))..preparedByMe = true;
+      await _pump(
+        tester,
+        repo,
+        start: '/payroll/runs/2026-11',
+        role: UserRole.schoolAdmin,
+      );
+      final button = tester.widget<FilledButton>(
+        find.byKey(const ValueKey('run-approve')),
+      );
+      expect(button.onPressed, isNull);
+      expect(find.byKey(const ValueKey('run-approve-note')), findsOneWidget);
+    });
+
+    testWidgets(
+      'FEE-05-OBS-04: self-approval (allowed) needs the review tick and a reason',
+      (tester) async {
+        final repo = _repoWith(_run(RunStatus.calculated))
+          ..preparedByMe = true
+          ..allowSelf = true;
+        await _pump(
+          tester,
+          repo,
+          start: '/payroll/runs/2026-11',
+          role: UserRole.schoolAdmin,
+        );
+        await tester.tap(find.byKey(const ValueKey('run-approve')));
+        await tester.pumpAndSettle();
+        final confirm = find.byKey(const ValueKey('run-approve-confirm'));
+        expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+        await tester.tap(find.byKey(const ValueKey('run-self-reviewed')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('run-self-reason')),
+          'short',
+        );
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(find.text('Say why (at least 10 characters).'), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const ValueKey('run-self-reason')),
+          'Only administrator at this school',
+        );
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(repo.runArgs.single['selfReviewed'], isTrue);
+        expect(
+          repo.runArgs.single['reason'],
+          'Only administrator at this school',
+        );
+      },
+    );
+
     testWidgets('a server refusal (the preparer approving) is shown', (
       tester,
     ) async {

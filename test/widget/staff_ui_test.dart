@@ -137,6 +137,30 @@ void main() {
       expect(find.text('My Profile'), findsNothing);
     });
 
+    testWidgets(
+      'STF-01: the teacher menu has no Settings or Users; My Profile stays',
+      (tester) async {
+        final world = await _pump(tester, role: UserRole.teacher);
+        await world.go(tester, '/dashboard');
+        final rail = find.byType(NavigationRail);
+        expect(rail, findsOneWidget);
+        expect(
+          find.descendant(of: rail, matching: find.text('Settings')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: rail, matching: find.text('Users')),
+          findsNothing,
+        );
+        expect(
+          find.text('Academic setup'),
+          findsNothing,
+          reason: 'dashboard shortcut',
+        );
+        expect(find.text('My Profile'), findsWidgets);
+      },
+    );
+
     testWidgets('a teacher has no staff directory — only My Profile', (
       tester,
     ) async {
@@ -588,6 +612,7 @@ void main() {
         expect(find.text('Documents'), findsNothing);
         expect(find.byTooltip('Edit'), findsNothing);
         expect(find.byTooltip('Change status'), findsNothing);
+        expect(find.byTooltip('Give login access'), findsNothing);
         expect(find.byTooltip('Application account'), findsNothing);
         expect(find.text('Upload photo'), findsNothing);
         expect(find.text('Replace photo'), findsNothing);

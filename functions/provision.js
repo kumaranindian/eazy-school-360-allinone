@@ -438,13 +438,28 @@ async function provisionLogins({ db, auth, now }, callerUid, data, token) {
 // The signed-in person replaces the initial password an admin set or derived.
 // Allowed only while the profile is flagged, so it cannot be used as a
 // general "set password" path. The password is never stored or logged.
-async function changeInitialPassword({ db, auth, now }, uid, data) {
+// PAR-01-DEF-02 / STF-01-DEF-05: the person sends the temporary password
+// too. A new password equal to it is refused, and the temporary one is
+// checked with Firebase Auth (`verifyPassword`: a sign-in with it, i.e. a
+// reauthentication) so the comparison is against the real current password.
+// The flag is cleared only after the change succeeded.
+async function changeInitialPassword({ db, auth, now, verifyPassword }, uid, data) {
   const pw = data && data.newPassword;
+  const current = data && data.currentPassword;
   if (!passwordPolicyOk(pw)) return { error: 'INVALID_ARGUMENT' };
+  if (typeof current !== 'string' || !current) return { error: 'CURRENT_REQUIRED' };
+  if (pw === current) return { error: 'SAME_AS_TEMPORARY' };
   const ref = db.collection('users').doc(uid);
   const snap = await ref.get();
   const u = snap.exists ? snap.data() : null;
   if (!u || !u.login || u.login.mustChangePassword !== true) return { error: 'NOT_REQUIRED' };
+  if (verifyPassword) {
+    let email = u.email || null;
+    if (!email) email = (await auth.getUser(uid)).email || null;
+    const check = email ? await verifyPassword(email, current) : true;
+    if (check === 'RATE_LIMITED') return { error: 'RATE_LIMITED' };
+    if (check === false) return { error: 'WRONG_CURRENT' };
+  }
   await auth.updateUser(uid, { password: pw });
   await auth.revokeRefreshTokens(uid);
   const { mustChangePassword, ...login } = u.login;
@@ -622,4 +637,4 @@ async function createSchoolAdmin({ db, auth, now }, callerUid, data, token) {
   };
 }
 
-module.exports = { createSchoolAdmin, resetLoginPassword, changeInitialPassword, provisionLogins, randomTempPassword, passwordPolicyOk, PASSWORD_OPTIONS, ensureAuthUser, enablePortalLinks, refreshParentAccess, MAX_BATCH };
+module.exports = { changeLinkedEmail, createSchoolAdmin, resetLoginPassword, changeInitialPassword, provisionLogins, randomTempPassword, passwordPolicyOk, PASSWORD_OPTIONS, ensureAuthUser, enablePortalLinks, refreshParentAccess, MAX_BATCH };

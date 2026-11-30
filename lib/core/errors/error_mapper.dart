@@ -77,14 +77,16 @@ AppFailure _mapFirebaseAuthException(fb.FirebaseAuthException error) {
       return const PermissionFailure(
         'This account has been disabled. Contact your administrator.',
       );
+    // PAR-01-DEF-03: never which of the two was wrong. Newer SDKs (email
+    // enumeration protection) report both as invalid-(login-)credential(s).
     case 'user-not-found':
     case 'wrong-password':
     case 'invalid-credential':
+    case 'invalid-login-credentials':
+    case 'INVALID_LOGIN_CREDENTIALS':
       return const AuthFailure('Incorrect email or password.');
     case 'too-many-requests':
-      return const AuthFailure(
-        'Too many attempts. Please wait a moment and try again.',
-      );
+      return const AuthFailure('Too many attempts, try again later.');
     case 'invalid-verification-code':
       return const AuthFailure(
         'That code is not correct. Check your authenticator app and try again.',

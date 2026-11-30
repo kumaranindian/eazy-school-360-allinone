@@ -71,7 +71,7 @@ const BRANCH_COLLECTIONS = [
 
 // Collections directly under schools/{s}.
 // expenseCategories / expenseSettings hold who last changed them; expenses (with their `history`) and receipts are branch collections above.
-const SCHOOL_COLLECTIONS = ['academicYears', 'admissionSettings', 'authAudit', 'authSettings', 'branchAccessAudit', 'branding', 'expenseCategories', 'expenseSettings', 'feeReminderSettings', 'parentEmails', 'payComponents', 'payrollSettings', 'studentTransfers'];
+const SCHOOL_COLLECTIONS = ['academicYears', 'admissionSettings', 'authAudit', 'authSettings', 'branchAccessAudit', 'branding', 'expenseCategories', 'expenseSettings', 'feeReminderSettings', 'parentEmails', 'payComponents', 'staffContacts', 'payrollSettings', 'studentTransfers'];
 
 // Nested collections, found with a collection-group query on a few fields each
 // (single-field indexes for these are declared in firestore.indexes.json).
@@ -88,7 +88,7 @@ const NESTED_GROUPS = {
 // Retained unchanged on purpose (matrix C1/C2, decision D1: no retention period decided).
 const FINANCIAL = [
   'feeCharges', 'feeCounters', 'feeStructures', 'financialAuditLogs', 'invoiceNumbers', 'invoices',
-  'invoiceWaivers', 'paymentReversals', 'payments', 'receiptNumbers', 'receipts', 'studentFeeAssignments',
+  'invoiceWaivers', 'paymentRefs', 'paymentReversals', 'payments', 'receiptNumbers', 'receipts', 'studentFeeAssignments',
 ];
 
 // Handled by dedicated steps, not the generic scan.

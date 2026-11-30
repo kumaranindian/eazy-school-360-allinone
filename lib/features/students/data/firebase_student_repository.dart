@@ -1,17 +1,19 @@
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
 import '../../../core/constants/activation_status.dart';
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/errors/app_failure.dart';
+import '../../../core/config/functions_region.dart';
 import '../../../core/errors/error_mapper.dart';
+import '../../../core/errors/setup_callable.dart';
 import '../domain/academic_record_status.dart';
 import '../domain/extra_placement.dart';
 import '../domain/paged_result.dart';
 import '../domain/parent_student_link.dart';
-import '../domain/placement_precondition.dart';
 import '../domain/relationship_type.dart';
 import '../domain/student.dart';
 import '../domain/student_academic_record.dart';
@@ -36,8 +38,15 @@ class FirebaseStudentRepository implements StudentRepository {
   final FirebaseFirestore _firestore;
   final FirebaseStorage _storage;
 
-  FirebaseStudentRepository(this._firestore, this._storage)
-    : _parentAccess = ParentAccessSync(_firestore);
+  FirebaseStudentRepository(
+    this._firestore,
+    this._storage, [
+    FirebaseFunctions? functions,
+  ]) : _functionsOverride = functions,
+       _parentAccess = ParentAccessSync(_firestore);
+
+  final FirebaseFunctions? _functionsOverride;
+  FirebaseFunctions get _functions => _functionsOverride ?? appFunctions();
 
   /// Derived per-family index used by the security rules (Milestone 12A).
   final ParentAccessSync _parentAccess;
@@ -466,6 +475,7 @@ class FirebaseStudentRepository implements StudentRepository {
     required String classId,
     required String sectionId,
     String? rollNumber,
+    String? ageOverrideReason,
     required String createdBy,
   }) async {
     try {
@@ -560,6 +570,8 @@ class FirebaseStudentRepository implements StudentRepository {
           'currentClassId': classId,
           'currentSectionId': sectionId,
           'currentRollNumber': rollNumber,
+          // STU-01-DEF-03: outside the class age band (checked by the rules).
+          'ageOverrideReason': ?ageOverrideReason,
         })
         ..set(recordRef, record.toFirestoreCreate(createdBy: createdBy))
         // Reserved in the same batch: if another admin took the number between
@@ -708,35 +720,56 @@ class FirebaseStudentRepository implements StudentRepository {
     }
   }
 
+  static String _dateKey(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+
+  /// STU-01-DEF-06: through the `changeStudentStatus` callable, which closes
+  /// the placement and frees the roll number in one transaction (the rules
+  /// deny these client writes).
   @override
-  Future<void> changeStudentStatus({
+  Future<StudentStatusResult> changeStudentStatus({
     required String schoolId,
     required String branchId,
     required String studentId,
     required StudentStatus status,
     required DateTime effectiveDate,
+    String? reasonCode,
     String? reason,
     String? notes,
+    ReadmitPlacement? placement,
+    bool dryRun = false,
     required String updatedBy,
   }) async {
-    try {
-      await _studentDoc(schoolId, branchId, studentId).update(
-        Student.firestoreStatusChange(
-          status: status,
-          effectiveDate: effectiveDate,
-          reason: reason,
-          notes: notes,
-          updatedBy: updatedBy,
-        ),
-      );
+    final out = await callSetup(_functions, 'changeStudentStatus', {
+      'schoolId': schoolId,
+      'branchId': branchId,
+      'studentId': studentId,
+      'status': status.wireValue,
+      'effectiveDate': _dateKey(effectiveDate),
+      'reasonCode': ?reasonCode,
+      'reason': ?reason,
+      'notes': ?notes,
+      if (placement != null)
+        'placement': {
+          'academicYearId': placement.academicYearId,
+          'classId': placement.classId,
+          'sectionId': placement.sectionId,
+          'rollNumber': ?placement.rollNumber,
+        },
+      if (dryRun) 'dryRun': true,
+    });
+    if (!dryRun) {
       await _refreshFamilies(schoolId, branchId, studentId, updatedBy);
-    } catch (error, stackTrace) {
-      throw mapExceptionToFailure(error, stackTrace);
     }
+    return StudentStatusResult.fromMap(out);
   }
 
+  /// STU-01-DEF-05: through the `transferStudentPlacement` callable (never
+  /// the same section; a roll number unique in the new one).
   @override
-  Future<void> transferStudent({
+  Future<PlacementMoveResult> transferStudent({
     required String schoolId,
     required String branchId,
     required String studentId,
@@ -745,120 +778,24 @@ class FirebaseStudentRepository implements StudentRepository {
     required String newSectionId,
     String? newRollNumber,
     required AcademicRecordStatus closeOldRecordAs,
+    required DateTime effectiveDate,
+    required String reason,
     required String updatedBy,
   }) async {
-    try {
-      await _assertSectionBelongsToClass(
-        schoolId,
-        branchId,
-        newAcademicYearId,
-        newClassId,
-        newSectionId,
-      );
-
-      final now = DateTime.now();
-      final studentRef = _studentDoc(schoolId, branchId, studentId);
-      final planned = PlacementPrecondition.of((await studentRef.get()).data());
-      final allActive =
-          await _academicRecordsCollection(schoolId, branchId, studentId)
-              .where(
-                FirestoreFields.status,
-                isEqualTo: AcademicRecordStatus.active.wireValue,
-              )
-              .get();
-      // Extra classes (day care ...) are not part of a main-class change —
-      // except ones of another academic year, which end with the move.
-      final activeRecords = (
-        docs: [
-          for (final d in allActive.docs)
-            if (d.data()['kind'] != StudentAcademicRecord.kindExtra ||
-                d.data()['academicYearId'] != newAcademicYearId)
-              d,
-        ],
-      );
-      await _assertRollNumberFree(
-        schoolId: schoolId,
-        branchId: branchId,
-        academicYearId: newAcademicYearId,
-        sectionId: newSectionId,
-        rollNumber: newRollNumber,
-        excludingStudentId: studentId,
-      );
-      final newRecordRef = _academicRecordsCollection(
-        schoolId,
-        branchId,
-        studentId,
-      ).doc();
-      final newRecord = StudentAcademicRecord(
-        recordId: newRecordRef.id,
-        studentId: studentId,
-        schoolId: schoolId,
-        branchId: branchId,
-        academicYearId: newAcademicYearId,
-        classId: newClassId,
-        sectionId: newSectionId,
-        rollNumber: newRollNumber,
-        startDate: now,
-        status: AcademicRecordStatus.active,
-      );
-
-      // One transaction (ACAD-7): it re-reads the student and the records it
-      // is about to close. If a concurrent change got there first, the
-      // student document has moved on and nothing is written.
-      await _firestore.runTransaction((tx) async {
-        final studentData = (await tx.get(studentRef)).data();
-        final current = PlacementPrecondition.of(studentData);
-        if (!planned.holdsFor(current)) {
-          throw const ConflictFailure(
-            'This student was just moved or edited by someone else. Reload '
-            'to see the latest placement and try again.',
-          );
-        }
-        final open = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
-        for (final doc in activeRecords.docs) {
-          final fresh = await tx.get(doc.reference);
-          if (fresh.data()?[FirestoreFields.status] ==
-              AcademicRecordStatus.active.wireValue) {
-            open.add(doc);
-          }
-        }
-        for (final doc in open) {
-          tx.update(
-            doc.reference,
-            StudentAcademicRecord.fromFirestore(
-              schoolId,
-              branchId,
-              studentId,
-              doc.id,
-              doc.data(),
-            ).toFirestoreClose(
-              status: closeOldRecordAs,
-              endDate: now,
-              updatedBy: updatedBy,
-            ),
-          );
-        }
-        tx.set(newRecordRef, newRecord.toFirestoreCreate(createdBy: updatedBy));
-        // Keep only the extra classes of the new academic year in the cache.
-        final kept = ExtraPlacement.listFrom(
-          studentData?['extraPlacements'],
-        ).where((e) => e.academicYearId == newAcademicYearId).toList();
-        tx.update(studentRef, {
-          'currentAcademicYearId': newAcademicYearId,
-          'currentClassId': newClassId,
-          'currentSectionId': newSectionId,
-          'currentRollNumber': newRollNumber,
-          'extraPlacements': [for (final e in kept) e.toMap()],
-          'extraPlacementKeys': ExtraPlacement.keysOf(kept),
-          'extraSectionKeys': ExtraPlacement.accessKeysOf(kept),
-          FirestoreFields.updatedAt: FieldValue.serverTimestamp(),
-          FirestoreFields.updatedBy: updatedBy,
-        });
-      });
-      await _refreshFamilies(schoolId, branchId, studentId, updatedBy);
-    } catch (error, stackTrace) {
-      throw mapExceptionToFailure(error, stackTrace);
-    }
+    final out = await callSetup(_functions, 'transferStudentPlacement', {
+      'schoolId': schoolId,
+      'branchId': branchId,
+      'studentId': studentId,
+      'academicYearId': newAcademicYearId,
+      'classId': newClassId,
+      'sectionId': newSectionId,
+      'rollNumber': ?newRollNumber,
+      'closeAs': closeOldRecordAs.wireValue,
+      'effectiveDate': _dateKey(effectiveDate),
+      'reason': reason,
+    });
+    await _refreshFamilies(schoolId, branchId, studentId, updatedBy);
+    return PlacementMoveResult.fromMap(out);
   }
 
   @override

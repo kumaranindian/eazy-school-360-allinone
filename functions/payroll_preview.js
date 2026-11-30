@@ -16,6 +16,7 @@ const { authorize, CAPS, inForce, structureView } = require('./payroll');
 const { civilToday, wall } = require('./expenses');
 const calendar = require('./payroll_calendar');
 const { calculateMonth, UNMARKED } = require('./payroll_calculator');
+const statutory = require('./payroll_statutory');
 
 const DEFAULT_SETTINGS = Object.freeze({ unmarkedDays: 'PAID', allowSelfApproval: false });
 const ATTENDANCE_CAP = 20000;
@@ -32,16 +33,24 @@ function validateSettings(input) {
   const i = input && typeof input === 'object' ? input : {};
   if (i.unmarkedDays !== undefined && !UNMARKED.includes(i.unmarkedDays)) return { errors: { unmarkedDays: `one of ${UNMARKED.join(', ')}` } };
   if (i.allowSelfApproval !== undefined && typeof i.allowSelfApproval !== 'boolean') return { errors: { allowSelfApproval: 'must be true or false' } };
+  // FEE-05-OBS-02 / OBS-01
+  if (i.netRounding !== undefined && !statutory.ROUNDING.includes(i.netRounding)) return { errors: { netRounding: `one of ${statutory.ROUNDING.join(', ')}` } };
+  const stat = statutory.validateStatutory(i.statutory);
+  if (stat.errors) return { errors: stat.errors };
   return {
     value: {
       unmarkedDays: i.unmarkedDays === undefined ? DEFAULT_SETTINGS.unmarkedDays : i.unmarkedDays,
       allowSelfApproval: i.allowSelfApproval === undefined ? DEFAULT_SETTINGS.allowSelfApproval : i.allowSelfApproval,
+      netRounding: i.netRounding === undefined ? 'NONE' : i.netRounding,
+      statutory: stat.value,
     },
   };
 }
 const settingsView = (s) => ({
   unmarkedDays: UNMARKED.includes(s && s.unmarkedDays) ? s.unmarkedDays : DEFAULT_SETTINGS.unmarkedDays,
   allowSelfApproval: s && s.allowSelfApproval === true,
+  netRounding: statutory.ROUNDING.includes(s && s.netRounding) ? s.netRounding : 'NONE',
+  statutory: statutory.statutoryView(s && s.statutory),
   version: s && Number.isInteger(s.version) ? s.version : 0,
 });
 
@@ -105,8 +114,11 @@ async function loadFacts(db, schoolId, branchId, period) {
     if (!leave.has(a.subjectId)) leave.set(a.subjectId, []);
     leave.get(a.subjectId).push({ dateKeys: keys, halfDay: a.halfDay || 'NONE', payType: a.payType });
   }
-  return { facts: { workingDays, holidays, attendance, leave, workingDates: calendar.workingDatesOf(period, workingDays, holidays), from, to } };
+  return { facts: { workingDays, holidays, attendance, leave, workingDates: calendar.workingDatesOf(period, workingDays, holidays), calendar: calendar.monthCalendar(period, workingDays, holidays), from, to } };
 }
+
+/** The proration base of the month: its calendar days (paid holidays and offs), or its school days. */
+const totalDaysOf = (facts) => (facts.calendar ? Object.keys(facts.calendar).length : facts.workingDates.length);
 
 function employmentOf(staff) {
   const from = calendar.keyOf(staff.joiningDate);
@@ -117,18 +129,29 @@ function employmentOf(staff) {
 /** The month's pay for one staff member from [facts] and their structure versions; pure given its inputs. */
 function payFor(staff, structureDoc, facts, settings) {
   if (!structureDoc) return null;
-  return calculateMonth({
+  const r = calculateMonth({
     workingDates: facts.workingDates,
+    // paid holidays and weekly offs: the month is counted in calendar days (calculator rule 7)
+    calendar: facts.calendar || null,
     lines: (structureDoc.lines || []).map((l) => ({ ...l, name: l.nameSnapshot })),
     attendance: facts.attendance.get(staff.id) || {},
     leave: facts.leave.get(staff.id) || [],
     employment: employmentOf(staff.data),
-    settings,
+    settings: { unmarkedDays: settings.unmarkedDays },
+    // FEE-05-OBS-03: days after today are listed apart, not as "not marked"
+    todayKey: facts.todayKey || null,
+  });
+  // FEE-05-OBS-01 / OBS-02: statutory lines and the rounding of net pay
+  return statutory.applyStatutory(r, {
+    statutory: settings.statutory,
+    netRounding: settings.netRounding,
+    currency: structureDoc.currency,
+    plannedGrossMinor: structureDoc.grossMinor || 0,
   });
 }
 
 const summary = (r) => ({
-  workingDays: r.workingDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays,
+  workingDays: r.workingDays, totalDays: r.totalDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays,
   grossMinor: r.grossMinor, deductionsMinor: r.deductionsMinor, netMinor: r.netMinor,
   unrecoveredDeductionMinor: r.unrecoveredDeductionMinor, warningCount: r.warnings.length,
 });
@@ -190,6 +213,7 @@ async function previewPayroll(ctx, uid, token, data) {
   const loaded = await loadFacts(db, schoolId, branchId, period);
   if (loaded.error) return loaded;
   const { facts } = loaded;
+  facts.todayKey = today;
   const staffCol = branchRef(db, schoolId, branchId).collection('staff');
   const sCol = branchRef(db, schoolId, branchId).collection('salaryStructures');
 
@@ -204,7 +228,7 @@ async function previewPayroll(ctx, uid, token, data) {
     const r = payFor(staff, inf && inf.data, facts, settings);
     return {
       result: {
-        period, currency: school.currency || 'INR', settings: { unmarkedDays: settings.unmarkedDays },
+        period, currency: school.currency || 'INR', settings: { unmarkedDays: settings.unmarkedDays, netRounding: settings.netRounding },
         staff: { id: staff.id, name: staffName(staff.data), employeeCode: staff.data.employeeCode || '', status: staff.data.status || '' },
         structure: inf ? structureView(inf.id, inf.data) : null,
         calculation: r,
@@ -219,7 +243,7 @@ async function previewPayroll(ctx, uid, token, data) {
     hasStructure: !!r.inf, calculation: r.calc ? summary(r.calc) : null,
   }));
   rows.sort((a, b) => a.name.localeCompare(b.name));
-  return { result: { period, currency: school.currency || 'INR', settings: { unmarkedDays: settings.unmarkedDays }, workingDays: facts.workingDates.length, staff: rows } };
+  return { result: { period, currency: school.currency || 'INR', settings: { unmarkedDays: settings.unmarkedDays }, workingDays: facts.workingDates.length, totalDays: totalDaysOf(facts), staff: rows } };
 }
 
-module.exports = { branchCalculations, staffName, DEFAULT_SETTINGS, validateSettings, settingsView, getPayrollSettings, savePayrollSettings, previewPayroll, payFor, employmentOf, loadFacts, settingsRef };
+module.exports = { branchCalculations, staffName, totalDaysOf, DEFAULT_SETTINGS, validateSettings, settingsView, getPayrollSettings, savePayrollSettings, previewPayroll, payFor, employmentOf, loadFacts, settingsRef };

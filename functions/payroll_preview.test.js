@@ -46,9 +46,12 @@ test('a full month present pays the structure; the explanation is complete', asy
   const { ctx } = env();
   const r = (await one(ctx)).result;
   assert.equal(r.calculation.workingDays, 21);
-  assert.equal(r.calculation.paidDays, 21);
+  assert.equal(r.calculation.basis, 'CALENDAR');
+  assert.equal(r.calculation.totalDays, 30, 'paid holidays and weekly offs: November counts 30 days');
+  assert.equal(r.calculation.paidDays, 30);
+  assert.equal(r.calculation.days.weeklyOff, 9);
   assert.equal(r.calculation.netMinor, 2100000);
-  assert.equal(r.calculation.dayRows.length, 21);
+  assert.equal(r.calculation.dayRows.length, 30);
   assert.equal(r.staff.name, 'Asha Rao');
   assert.equal(r.structure.seq, 1);
   assert.equal(r.currency, 'INR');
@@ -57,6 +60,7 @@ test('a full month present pays the structure; the explanation is complete', asy
 test('absence, approved leave of both kinds, a holiday and a special working day are all honoured', async () => {
   const extra = {
     [`${B}/settings/workingDays`]: { isWorkingDay: { SATURDAY: false, SUNDAY: false }, saturdayOffWeeks: [], effectiveFrom: null, history: [] },
+    [`${B}/academicYears/y1`]: { name: '2026-27', isCurrent: true },
     [`${B}/academicYears/y1/holidays/h1`]: { date: ts('2026-11-10'), type: 'FESTIVAL', status: 'ACTIVE', name: 'Diwali' },
     [`${B}/academicYears/y1/holidays/h2`]: { date: ts('2026-11-14'), type: 'SPECIAL_WORKING_DAY', status: 'ACTIVE', name: 'Makeup Saturday' },
     ...Object.fromEntries([att('st1', '2026-11-02', 'ABSENT'), att('st1', '2026-11-03', 'ABSENT'), att('st1', '2026-11-14', 'PRESENT')]),
@@ -77,7 +81,12 @@ test('absence, approved leave of both kinds, a holiday and a special working day
   assert.equal(r.days.absent, 1, 'the 3rd');
   assert.equal(r.days.unpaidLeave, 2, 'the 4th and 5th; a pending, a student and another staff member and an October leave are not counted');
   assert.equal(r.unpaidDays, 3);
-  assert.equal(r.lines[0].amountMinor, 1800000, '2,100,000 x 18/21');
+  assert.equal(r.days.unmarked, 0, 'the 10th is a holiday, not an unmarked school day');
+  assert.equal(r.days.present, 17, 'the 14th (special working Saturday) was worked');
+  assert.equal(r.days.holiday, 1, 'the 10th is a paid holiday');
+  assert.equal(r.days.weeklyOff, 8, 'weekends less the special working Saturday');
+  assert.equal(r.paidDays, 27);
+  assert.equal(r.lines[0].amountMinor, 1890000, '2,100,000 x 27/30: the holiday and weekly offs are paid');
 });
 
 test('a joiner mid-month, a leaver before the month, and a staff member with no structure', async () => {
@@ -85,11 +94,12 @@ test('a joiner mid-month, a leaver before the month, and a staff member with no 
   const all = (await pp.previewPayroll(ctx, 'owner', T, { schoolId: 'sA', branchId: 'b1', period: '2026-11' })).result;
   assert.deepEqual(all.staff.map((s) => s.staffId), ['st1', 'st2', 'st4'], 'st3 left in October');
   const st2 = all.staff.find((s) => s.staffId === 'st2');
-  assert.equal(st2.calculation.paidDays, 11, 'joined on the 16th: 11 school days');
-  assert.equal(st2.calculation.netMinor, 2200000, '4,200,000 x 22/42');
+  assert.equal(st2.calculation.paidDays, 15, 'joined on the 16th: the 16th-30th, weekends included');
+  assert.equal(st2.calculation.netMinor, 2100000, '4,200,000 x 15/30');
   assert.equal(all.staff.find((s) => s.staffId === 'st4').hasStructure, false);
   assert.equal(all.staff.find((s) => s.staffId === 'st4').calculation, null);
   assert.equal(all.workingDays, 21);
+  assert.equal(all.totalDays, 30);
   const oct = (await pp.previewPayroll(ctx, 'owner', T, { schoolId: 'sA', branchId: 'b1', period: '2026-10' })).result;
   assert.ok(oct.staff.some((s) => s.staffId === 'st3'), 'st3 was employed until the 15th');
   assert.equal(oct.staff.some((s) => s.staffId === 'st2'), false, 'st2 had not joined');

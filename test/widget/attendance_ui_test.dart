@@ -956,6 +956,34 @@ void main() {
     );
 
     testWidgets(
+      'ATT-01-OBS-04: on a holiday no register is pending; the holiday is named',
+      (tester) async {
+        final w = await _pump(
+          tester,
+          role: UserRole.branchAdmin,
+          calendar: FakeCalendarRepository(
+            holidays: [
+              Holiday(
+                holidayId: 'h',
+                schoolId: 'school-1',
+                branchId: 'main',
+                academicYearId: 'y1',
+                date: Holiday.normalizeDate(_today),
+                name: 'Founders Day',
+                type: HolidayType.school,
+                status: ActivationStatus.active,
+              ),
+            ],
+          ),
+        );
+        await w.go(tester, '/attendance');
+        expect(find.text('Holiday: Founders Day'), findsOneWidget);
+        expect(find.textContaining('Attendance pending'), findsNothing);
+        expect(find.textContaining('No registers are due'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'with nothing marked the dashboard says so rather than inventing numbers',
       (tester) async {
         final w = await _pump(tester, role: UserRole.branchAdmin);

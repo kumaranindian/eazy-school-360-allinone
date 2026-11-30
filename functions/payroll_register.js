@@ -102,7 +102,7 @@ function toCsv(payslips, run, currency) {
     }
   }
   const money = (v) => plainAmount(v, currency);
-  const header = ['employee_code', 'name', 'working_days', 'paid_days', 'unpaid_days', ...earnCols, 'one_off_earnings', ...dedCols, 'one_off_deductions', 'total_earnings', 'total_deductions', 'net_pay', 'currency', 'payment_mode', 'paid_date'];
+  const header = ['employee_code', 'name', 'working_days', 'days_in_month', 'paid_days', 'unpaid_days', ...earnCols, 'one_off_earnings', ...dedCols, 'one_off_deductions', 'total_earnings', 'total_deductions', 'net_pay', 'currency', 'payment_mode', 'paid_date'];
   const lines = [header.map(csvCell).join(',')];
   const totals = { earn: earnCols.map(() => 0), oneEarn: 0, ded: dedCols.map(() => 0), oneDed: 0, gross: 0, deductions: 0, net: 0 };
   const sorted = [...payslips].sort((a, b) => String(a.staffName).localeCompare(String(b.staffName)) || String(a.employeeCode).localeCompare(String(b.employeeCode)));
@@ -120,13 +120,13 @@ function toCsv(payslips, run, currency) {
     totals.deductions += p.deductionsMinor;
     totals.net += p.netMinor;
     lines.push([
-      p.employeeCode || '', p.staffName || '', p.workingDays, p.paidDays, p.unpaidDays,
+      p.employeeCode || '', p.staffName || '', p.workingDays, p.totalDays || p.workingDays, p.paidDays, p.unpaidDays,
       ...earn.map(money), money(oneEarn), ...ded.map(money), money(oneDed),
       money(p.grossMinor), money(p.deductionsMinor), money(p.netMinor), currency, run.paymentMode || '', run.paidDate || '',
     ].map(csvCell).join(','));
   }
   lines.push([
-    'TOTAL', `${sorted.length} staff`, '', '', '',
+    'TOTAL', `${sorted.length} staff`, '', '', '', '',
     ...totals.earn.map(money), money(totals.oneEarn), ...totals.ded.map(money), money(totals.oneDed),
     money(totals.gross), money(totals.deductions), money(totals.net), currency, '', '',
   ].map(csvCell).join(','));

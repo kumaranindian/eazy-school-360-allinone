@@ -1,3 +1,7 @@
+import 'package:cloud_functions/cloud_functions.dart';
+
+import '../../../core/config/functions_region.dart';
+import '../../../core/errors/setup_callable.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/errors/app_failure.dart';
@@ -50,6 +54,27 @@ class FirebaseLeaveBalanceRepository implements LeaveBalanceRepository {
             for (final d in s.docs) LeaveBalance.fromFirestore(d.data(), d.id),
           ],
         );
+  }
+
+  FirebaseFunctions? _functionsOverride;
+  FirebaseFunctions get _functions => _functionsOverride ?? appFunctions();
+
+  /// Tests pass their own Functions instance.
+  set functions(FirebaseFunctions f) => _functionsOverride = f;
+
+  @override
+  Future<int> initialiseFromPolicy({
+    required String schoolId,
+    required String branchId,
+    required String academicYearId,
+  }) async {
+    final out = await callSetup(_functions, 'initialiseLeaveBalances', {
+      'schoolId': schoolId,
+      'branchId': branchId,
+      'academicYearId': academicYearId,
+    });
+    final created = out['created'];
+    return created is num ? created.toInt() : 0;
   }
 
   @override

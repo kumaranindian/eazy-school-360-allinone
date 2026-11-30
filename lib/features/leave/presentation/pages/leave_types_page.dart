@@ -160,7 +160,7 @@ class _TypesState extends ConsumerState<_Types> {
                 itemBuilder: (context, i) {
                   final t = list[i];
                   final facts = <String>[
-                    t.payType.displayName,
+                    if (t.kind == LeaveKind.staff) t.payType.displayName,
                     if (t.annualEntitlementUnits != null)
                       '${LeaveUnits.formatDays(t.annualEntitlementUnits!)}/year',
                     if (t.requiresDocument) 'document required',
@@ -224,6 +224,7 @@ class _LeaveTypeFormState extends ConsumerState<LeaveTypeForm> {
   late bool _countNonWorking;
   late AccrualMode _accrual;
   late ExceedPolicy _exceed;
+  late bool _proRate;
   late bool _active;
   late Set<String> _roles;
   late Set<String> _employment;
@@ -261,6 +262,7 @@ class _LeaveTypeFormState extends ConsumerState<LeaveTypeForm> {
     _countNonWorking = t?.countNonWorkingDays ?? false;
     _accrual = t?.accrual ?? AccrualMode.upfront;
     _exceed = t?.exceedPolicy ?? ExceedPolicy.block;
+    _proRate = t?.proRateOnJoining ?? false;
     _active = t?.isActive ?? true;
     _roles = {...?t?.applicableRoles};
     _employment = {...?t?.applicableEmploymentTypes};
@@ -302,6 +304,7 @@ class _LeaveTypeFormState extends ConsumerState<LeaveTypeForm> {
           ? (LeaveUnits.parse(carryText) ?? 0)
           : 0,
       exceedPolicy: _exceed,
+      proRateOnJoining: _isStaff && _proRate,
       status: _active ? ActivationStatus.active : ActivationStatus.inactive,
     );
     final problem = type.validate();
@@ -439,6 +442,20 @@ class _LeaveTypeFormState extends ConsumerState<LeaveTypeForm> {
                 ],
                 onChanged: (v) =>
                     setState(() => _exceed = v ?? ExceedPolicy.block),
+              ),
+              // LV-01-OBS-01
+              SwitchListTile(
+                key: const ValueKey('leave-type-prorate'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Pro-rate for staff who join during the year',
+                ),
+                subtitle: const Text(
+                  'They get the share of the months left, counting the '
+                  'joining month, rounded down to a half day.',
+                ),
+                value: _proRate,
+                onChanged: (v) => setState(() => _proRate = v),
               ),
             ],
           ],

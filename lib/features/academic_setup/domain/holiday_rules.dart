@@ -19,6 +19,54 @@ abstract final class HolidayRules {
     return null;
   }
 
+  /// SET-01-DEF-06: both the first and the last day must fall inside the
+  /// academic year (mirrored by `saveHoliday` in functions/school_setup.js).
+  /// [format] renders a date in the school's format.
+  static String? outsideYear(
+    DateTime start,
+    DateTime? end, {
+    required DateTime yearStart,
+    required DateTime yearEnd,
+    required String yearName,
+    required String Function(DateTime) format,
+  }) {
+    DateTime civil(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+    final s = civil(start);
+    final e = civil(end ?? start);
+    if (s.isBefore(civil(yearStart)) || e.isAfter(civil(yearEnd))) {
+      return 'Holidays must fall inside $yearName '
+          '(${format(yearStart)} – ${format(yearEnd)}).';
+    }
+    return null;
+  }
+
+  /// SET-01-OBS-04: when EVERY day of the holiday is already a weekly off,
+  /// a warning such as "28/11/2026 is already a weekly off (Saturday). Save
+  /// anyway?"; null when at least one day is a working day. [offLabel] tells
+  /// why a day is off (the branch's `WorkingDays.weeklyOffLabel`).
+  static String? weeklyOffWarning(
+    DateTime start,
+    DateTime? end, {
+    required String? Function(DateTime) offLabel,
+    required String Function(DateTime) format,
+  }) {
+    final s = DateTime.utc(start.year, start.month, start.day);
+    final e = end == null ? s : DateTime.utc(end.year, end.month, end.day);
+    if (e.isBefore(s) || e.difference(s).inDays > 31) return null;
+    final labels = <String>[];
+    for (var d = s; !d.isAfter(e); d = d.add(const Duration(days: 1))) {
+      final label = offLabel(d);
+      if (label == null) return null;
+      if (!labels.contains(label)) labels.add(label);
+    }
+    if (s == e) {
+      return '${format(s)} is already a weekly off (${labels.single}). '
+          'Save anyway?';
+    }
+    return '${format(s)} – ${format(e)} are already weekly offs '
+        '(${labels.join(', ')}). Save anyway?';
+  }
+
   static String normalizeName(String name) =>
       name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 

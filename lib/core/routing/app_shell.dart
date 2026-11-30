@@ -451,6 +451,9 @@ class AppShell extends ConsumerWidget {
     ) {
       final (destination, path) = _allDestinations[branchIndex];
       final requiredPermission = AppRoutes.requiredPermissions[path];
+      if (tenant != null && !AppRoutes.shownInMenu(tenant.role, path)) {
+        continue;
+      }
       if (requiredPermission == null ||
           (tenant?.can(requiredPermission) ?? false)) {
         visibleBranchIndexes.add(branchIndex);

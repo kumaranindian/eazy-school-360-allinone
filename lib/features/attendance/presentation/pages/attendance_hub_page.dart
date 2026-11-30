@@ -23,6 +23,7 @@ import '../../domain/attendance_date.dart';
 import '../../domain/attendance_day.dart';
 import '../../domain/attendance_tally.dart';
 import '../providers/attendance_providers.dart';
+import '../widgets/calendar_support.dart';
 import '../widgets/attendance_summary_bar.dart';
 import '../../../../shared/dates/school_date_picker.dart';
 
@@ -34,13 +35,19 @@ import '../../../../shared/dates/school_date_picker.dart';
 /// number on the registers that have been started — sections nobody has
 /// opened yet have no count to read, so they appear only under "pending".
 class AttendanceHubPage extends StatelessWidget {
-  const AttendanceHubPage({super.key});
+  /// ATT-01-OBS-02: `?date=yyyy-MM-dd` opens that day.
+  final String? initialDateKey;
+  const AttendanceHubPage({super.key, this.initialDateKey});
 
   @override
   Widget build(BuildContext context) {
     return StaffBranchScope(
-      builder: (context, tenant, schoolId, branchId) =>
-          _Hub(tenant: tenant, schoolId: schoolId, branchId: branchId),
+      builder: (context, tenant, schoolId, branchId) => _Hub(
+        tenant: tenant,
+        schoolId: schoolId,
+        branchId: branchId,
+        initialDateKey: initialDateKey,
+      ),
     );
   }
 }
@@ -64,11 +71,13 @@ class _Hub extends ConsumerStatefulWidget {
   final TenantContext tenant;
   final String schoolId;
   final String branchId;
+  final String? initialDateKey;
 
   const _Hub({
     required this.tenant,
     required this.schoolId,
     required this.branchId,
+    this.initialDateKey,
   });
 
   @override
@@ -76,8 +85,29 @@ class _Hub extends ConsumerStatefulWidget {
 }
 
 class _HubState extends ConsumerState<_Hub> {
-  DateTime _date = AttendanceDate.dateOnly(SchoolTime.wallNow());
+  late DateTime _date = _dateFrom(widget.initialDateKey);
   String? _yearId;
+
+  static DateTime _dateFrom(String? key) {
+    final today = AttendanceDate.dateOnly(SchoolTime.wallNow());
+    if (key == null) return today;
+    try {
+      final d = AttendanceDate.parse(key);
+      return d.isAfter(today) ? today : d;
+    } catch (_) {
+      return today;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _Hub old) {
+    super.didUpdateWidget(old);
+    if (widget.initialDateKey != old.initialDateKey &&
+        widget.initialDateKey != null) {
+      setState(() => _date = _dateFrom(widget.initialDateKey));
+    }
+  }
+
   String? _classId;
   String? _sectionId;
   _HubData? _data;
@@ -445,15 +475,27 @@ class _HubState extends ConsumerState<_Hub> {
 
   List<Widget> _content(BuildContext context, _HubData data) {
     final canSeeStudents = widget.tenant.can(Permission.markStudentAttendance);
+    // ATT-01-OBS-04: a holiday or weekly off has no pending registers (they
+    // can still be opened and marked with the holiday override).
+    final day = watchCalendarDay(
+      ref,
+      schoolId: widget.schoolId,
+      branchId: widget.branchId,
+      academicYearId: _yearId,
+      date: _date,
+    ).value;
+    final noSchool = day != null && !day.isSchoolDay;
     final marked = data.sections.where((s) => s.day != null).toList();
     final total = marked.fold(
       const AttendanceTally(),
       (sum, s) => sum + s.day!.tally,
     );
     final finalized = marked.where((s) => s.day!.isFinalized).length;
-    final pending = data.sections
-        .where((s) => s.day == null || !s.day!.isFinalized)
-        .toList();
+    final pending = noSchool
+        ? const <_SectionStatus>[]
+        : data.sections
+              .where((s) => s.day == null || !s.day!.isFinalized)
+              .toList();
 
     return [
       if (canSeeStudents) ...[
@@ -482,11 +524,22 @@ class _HubState extends ConsumerState<_Hub> {
           Text(
             _isTeacherOnly
                 ? 'Your classes'
+                : noSchool
+                ? day.description
                 : 'Attendance pending (${pending.length})',
+            key: const ValueKey('attendance-pending-title'),
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const SizedBox(height: AppSpacing.xs),
-          if (pending.isEmpty && !_isTeacherOnly)
+          if (noSchool && !_isTeacherOnly)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              child: Text(
+                'No registers are due. A register can still be opened and '
+                'marked with the holiday override.',
+              ),
+            )
+          else if (pending.isEmpty && !_isTeacherOnly)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
               child: Text('Every register is finalized.'),

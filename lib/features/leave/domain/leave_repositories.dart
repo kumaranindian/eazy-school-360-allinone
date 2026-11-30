@@ -173,6 +173,15 @@ abstract class LeaveBalanceRepository {
     required String academicYearId,
   });
 
+  /// LV-01-OBS-01: creates every missing balance of the branch's year from
+  /// the leave types' policy (the `initialiseLeaveBalances` callable; a
+  /// daily job does the same). Returns how many were created.
+  Future<int> initialiseFromPolicy({
+    required String schoolId,
+    required String branchId,
+    required String academicYearId,
+  });
+
   Future<PagedResult<LeaveLedgerEntry>> fetchLedger({
     required String schoolId,
     required String branchId,

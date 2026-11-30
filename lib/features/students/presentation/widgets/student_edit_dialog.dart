@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/tenant/school_country.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/regional/school_time.dart';
@@ -260,7 +261,10 @@ class _StudentEditDialogState extends ConsumerState<StudentEditDialog> {
                     decoration: const InputDecoration(
                       labelText: 'Phone (optional)',
                     ),
-                    validator: Validators.phone,
+                    validator: (v) => Validators.phone(
+                      v,
+                      countryCode: schoolCountryCode(ref),
+                    ),
                   ),
                   gap,
                   TextFormField(
@@ -298,9 +302,20 @@ class _StudentEditDialogState extends ConsumerState<StudentEditDialog> {
                   ),
                   gap,
                   TextFormField(
+                    key: const ValueKey('student-postal'),
                     controller: _postal,
                     enabled: !_saving,
-                    decoration: const InputDecoration(labelText: 'Postal code'),
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: schoolCountryCode(ref) == 'IN'
+                          ? 'PIN code'
+                          : 'Postal code',
+                    ),
+                    // STU-01-DEF-04: the shared PIN rule (SET-01-DEF-05).
+                    validator: (v) => Validators.postalCode(
+                      v,
+                      countryCode: schoolCountryCode(ref),
+                    ),
                   ),
                 ],
               ),

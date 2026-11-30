@@ -1,8 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
+import '../../../core/config/functions_region.dart';
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/errors/error_mapper.dart';
+import '../../../core/errors/setup_callable.dart';
+import '../domain/academic_year.dart';
 import '../domain/calendar_repository.dart';
 import '../domain/holiday.dart';
 import '../domain/holiday_rules.dart';
@@ -11,7 +15,27 @@ import '../domain/working_days.dart';
 class FirebaseCalendarRepository implements CalendarRepository {
   final FirebaseFirestore _firestore;
 
-  FirebaseCalendarRepository(this._firestore);
+  final FirebaseFunctions? _functionsOverride;
+  FirebaseCalendarRepository(this._firestore, [FirebaseFunctions? functions])
+    : _functionsOverride = functions;
+
+  /// Holidays are saved by the saveHoliday callable (SET-01-DEF-06: inside
+  /// the academic year, end on or after start).
+  FirebaseFunctions get _functions => _functionsOverride ?? appFunctions();
+
+  Map<String, dynamic> _payload(Holiday h) => {
+    'schoolId': h.schoolId,
+    'branchId': h.branchId,
+    'academicYearId': h.academicYearId,
+    'holiday': {
+      'name': h.name,
+      'type': h.type.wireValue,
+      'description': h.description,
+      'status': h.status.wireValue,
+      'dateKey': AcademicDates.key(h.date),
+      'endDateKey': h.isRange ? AcademicDates.key(h.endDate!) : null,
+    },
+  };
 
   DocumentReference<Map<String, dynamic>> _branchDoc(
     String schoolId,
@@ -149,13 +173,8 @@ class FirebaseCalendarRepository implements CalendarRepository {
         );
       }
 
-      final ref = _holidaysCollection(
-        holiday.schoolId,
-        holiday.branchId,
-        holiday.academicYearId,
-      ).doc();
-      await ref.set(holiday.toFirestoreCreate(createdBy: createdBy));
-      return ref.id;
+      final out = await callSetup(_functions, 'saveHoliday', _payload(holiday));
+      return out['holidayId'] as String;
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }
@@ -191,13 +210,10 @@ class FirebaseCalendarRepository implements CalendarRepository {
         );
       }
 
-      await _holidaysCollection(
-            holiday.schoolId,
-            holiday.branchId,
-            holiday.academicYearId,
-          )
-          .doc(holiday.holidayId)
-          .update(holiday.toFirestoreUpdate(updatedBy: updatedBy));
+      await callSetup(_functions, 'saveHoliday', {
+        ..._payload(holiday),
+        'holidayId': holiday.holidayId,
+      });
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }

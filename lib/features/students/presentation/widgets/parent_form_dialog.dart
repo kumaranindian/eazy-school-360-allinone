@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/tenant/school_country.dart';
 import '../../../../core/constants/activation_status.dart';
+import '../../../../core/errors/app_failure.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/validators/validators.dart';
+import '../../../users/data/sign_in_email_changer.dart';
 import '../../domain/parent.dart';
 import '../../domain/parent_duplicates.dart';
 import '../providers/parent_providers.dart';
@@ -81,6 +84,46 @@ class _ParentFormDialogState extends ConsumerState<ParentFormDialog> {
   late final _city = TextEditingController(text: widget.existing?.city);
 
   bool get _isEditing => widget.existing != null;
+
+  /// STU-02-DEF-02: this parent signs in with the email, so it is changed only
+  /// through "Change sign-in email" (the rules refuse it otherwise).
+  bool get _emailLocked => widget.existing?.hasPortalAccess ?? false;
+
+  String get _firstNameOrParent {
+    final f = widget.existing?.firstName.trim() ?? '';
+    return f.isEmpty ? 'This parent' : f;
+  }
+
+  String? _emailProblem(String? v) {
+    final text = (v ?? '').trim();
+    if (_emailLocked &&
+        ParentContact.normalizeEmail(text) !=
+            ParentContact.normalizeEmail(widget.existing?.email ?? '')) {
+      return "$_firstNameOrParent signs in with this email. Use 'Change "
+          "sign-in email' or disable the login first.";
+    }
+    return text.isEmpty ? null : Validators.email(v);
+  }
+
+  Future<void> _changeSignInEmail() async {
+    final existing = widget.existing!;
+    final saved = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ChangeSignInEmailDialog(
+        schoolId: widget.schoolId,
+        branchId: widget.branchId,
+        parentId: existing.parentId,
+        name: existing.displayName,
+        currentEmail: _email.text,
+      ),
+    );
+    if (saved == null || !mounted) return;
+    setState(() => _email.text = saved);
+    context.showSnackBar(
+      'Sign-in email changed to $saved. Other sessions were signed out.',
+    );
+  }
 
   bool _giveLogin = false;
   bool _checking = false;
@@ -168,6 +211,13 @@ class _ParentFormDialogState extends ConsumerState<ParentFormDialog> {
           ? null
           : _addressLine1.text.trim(),
       city: _city.text.trim().isEmpty ? null : _city.text.trim(),
+      // Fields this form does not show are kept as they are.
+      photoUrl: widget.existing?.photoUrl,
+      addressLine2: widget.existing?.addressLine2,
+      state: widget.existing?.state,
+      country: widget.existing?.country,
+      postalCode: widget.existing?.postalCode,
+      linkedUserId: widget.existing?.linkedUserId,
       status: widget.existing?.status ?? ActivationStatus.active,
     );
 
@@ -261,7 +311,11 @@ class _ParentFormDialogState extends ConsumerState<ParentFormDialog> {
             controller: _phone,
             decoration: const InputDecoration(labelText: 'Phone'),
             keyboardType: TextInputType.phone,
-            validator: (v) => Validators.phone(v, required: true),
+            validator: (v) => Validators.phone(
+              v,
+              required: true,
+              countryCode: schoolCountryCode(ref),
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           TextFormField(
@@ -270,20 +324,35 @@ class _ParentFormDialogState extends ConsumerState<ParentFormDialog> {
               labelText: 'Alternate phone (optional)',
             ),
             keyboardType: TextInputType.phone,
-            validator: Validators.phone,
+            validator: (v) =>
+                Validators.phone(v, countryCode: schoolCountryCode(ref)),
           ),
           const SizedBox(height: AppSpacing.sm),
           TextFormField(
+            key: const ValueKey('parent-email'),
             controller: _email,
-            decoration: const InputDecoration(
-              labelText: 'Email (optional)',
-              helperText: 'Needed for a parent login. One email per parent.',
+            readOnly: _emailLocked,
+            decoration: InputDecoration(
+              labelText: _emailLocked ? 'Sign-in email' : 'Email (optional)',
+              helperText: _emailLocked
+                  ? '$_firstNameOrParent signs in with this email.'
+                  : 'Needed for a parent login. One email per parent.',
               helperMaxLines: 3,
+              errorMaxLines: 4,
             ),
             keyboardType: TextInputType.emailAddress,
-            validator: (v) =>
-                (v ?? '').trim().isEmpty ? null : Validators.email(v),
+            validator: _emailProblem,
           ),
+          if (_emailLocked)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('change-sign-in-email'),
+                onPressed: _changeSignInEmail,
+                icon: const Icon(Icons.alternate_email),
+                label: const Text('Change sign-in email'),
+              ),
+            ),
           const SizedBox(height: AppSpacing.sm),
           TextFormField(
             controller: _occupation,
@@ -337,6 +406,128 @@ class _ParentFormDialogState extends ConsumerState<ParentFormDialog> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// STU-02-DEF-02: moves a parent's login to a new email through the
+/// `changeSignInEmail` callable. Returns the new email, or null.
+class ChangeSignInEmailDialog extends ConsumerStatefulWidget {
+  final String schoolId;
+  final String branchId;
+  final String parentId;
+  final String name;
+  final String currentEmail;
+
+  const ChangeSignInEmailDialog({
+    super.key,
+    required this.schoolId,
+    required this.branchId,
+    required this.parentId,
+    required this.name,
+    required this.currentEmail,
+  });
+
+  @override
+  ConsumerState<ChangeSignInEmailDialog> createState() =>
+      _ChangeSignInEmailDialogState();
+}
+
+class _ChangeSignInEmailDialogState
+    extends ConsumerState<ChangeSignInEmailDialog> {
+  final _email = TextEditingController();
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final text = _email.text.trim();
+    final problem = text.isEmpty
+        ? 'Enter the new email.'
+        : Validators.email(text) ??
+              (text.toLowerCase() == widget.currentEmail.trim().toLowerCase()
+                  ? 'This is already the sign-in email.'
+                  : null);
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final saved = await ref
+          .read(signInEmailChangerProvider)
+          .change(
+            schoolId: widget.schoolId,
+            branchId: widget.branchId,
+            kind: 'PARENT',
+            id: widget.parentId,
+            newEmail: text,
+          );
+      if (mounted) Navigator.of(context).pop(saved);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = e is ValidationFailure ? e.message : userMessageFor(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Change sign-in email'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '${widget.name} signs in with ${widget.currentEmail}. The new '
+            'email replaces it: the old one stops working and every session '
+            'is signed out.',
+          ),
+          const SizedBox(height: AppSpacing.md),
+          TextField(
+            key: const ValueKey('new-sign-in-email'),
+            controller: _email,
+            autofocus: true,
+            keyboardType: TextInputType.emailAddress,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            decoration: InputDecoration(
+              labelText: 'New email',
+              errorText: _error,
+              errorMaxLines: 3,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('save-sign-in-email'),
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox(
+                  height: 18,
+                  width: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Change email'),
+        ),
+      ],
     );
   }
 }

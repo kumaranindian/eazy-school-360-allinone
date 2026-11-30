@@ -617,7 +617,32 @@ void main() {
         expect(s.overdueMinor, 100000);
         expect(s.upcomingMinor, 60000);
         expect(s.payableMinor - s.waivedMinor - s.paidMinor, s.balanceMinor);
+        expect(s.billedCount, 3);
+        expect(s.nextDueKey, '2026-06-16');
+        expect(s.allPaid, isFalse);
       });
+
+      test(
+        'PAR-01-OBS-02: no invoices is "nothing billed", not "all paid"',
+        () {
+          final none = StudentFeeSummary.of(const [], todayKey: '2026-07-01');
+          expect(none.nothingBilled, isTrue);
+          expect(none.allPaid, isFalse);
+          final onlyVoid = StudentFeeSummary.of([
+            _invoice(due: '2026-06-01', status: InvoiceStatus.voided),
+          ], todayKey: '2026-07-01');
+          expect(onlyVoid.nothingBilled, isTrue);
+          final paid = StudentFeeSummary.of([
+            _invoice(
+              due: '2026-05-01',
+              paid: 100000,
+              status: InvoiceStatus.paid,
+            ),
+          ], todayKey: '2026-07-01');
+          expect(paid.allPaid, isTrue);
+          expect(paid.nextDueKey, isNull);
+        },
+      );
     },
   );
 

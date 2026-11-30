@@ -1,3 +1,4 @@
+import 'fee_extras.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/activation_status.dart';
@@ -41,6 +42,9 @@ class FeeStructure {
   final int dueOffsetDays;
   final String? description;
   final String? paymentInstructions;
+
+  /// FEE-01-OBS-01: charged as a separate line once overdue (null = none).
+  final LateFeeRule? lateFee;
   final ActivationStatus status;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -66,6 +70,7 @@ class FeeStructure {
     this.dueOffsetDays = 15,
     this.description,
     this.paymentInstructions,
+    this.lateFee,
     required this.status,
     this.createdAt,
     this.updatedAt,
@@ -154,6 +159,7 @@ class FeeStructure {
       dueOffsetDays: (d['dueOffsetDays'] as num?)?.toInt() ?? 15,
       description: d['description'] as String?,
       paymentInstructions: d['paymentInstructions'] as String?,
+      lateFee: LateFeeRule.fromMap(d['lateFee']),
       status: ActivationStatus.fromWireValue(
         d[FirestoreFields.status] as String,
       ),
@@ -180,6 +186,7 @@ class FeeStructure {
     'dueOffsetDays': dueOffsetDays,
     'description': description,
     'paymentInstructions': paymentInstructions,
+    'lateFee': lateFee?.toMap(),
     FirestoreFields.status: status.wireValue,
   };
 

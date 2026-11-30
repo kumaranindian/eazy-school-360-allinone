@@ -1240,6 +1240,87 @@ void main() {
       expect(pay.collected.single.referenceNo, 'UTR12345678');
     });
 
+    Future<void> chooseMethod(WidgetTester tester, String label) async {
+      await tester.tap(
+        find.widgetWithText(
+          DropdownButtonFormField<PaymentMethod>,
+          'Payment method',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'FEE-01-DEF-04: a reference already used warns with the receipt and needs a note',
+      (tester) async {
+        final pay = FakePaymentRepository();
+        pay.usedReferences['QA123456'] = const ReferenceUse(
+          receiptNumber: 'RCT-2026-000001',
+          amountMinor: 100000,
+          paymentDateKey: '2026-11-28',
+        );
+        await start(tester, pay: pay);
+        await chooseMethod(tester, 'UPI');
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Transaction / reference number'),
+          'QA123456',
+        );
+        await tester.tap(_filled('Record payment'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('duplicate-reference')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            'already on RCT-2026-000001 (₹1,000.00, 28/11/2026)',
+          ),
+          findsOneWidget,
+        );
+        // no note: refused in place
+        await tester.tap(
+          find.byKey(const ValueKey('duplicate-reference-confirm')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Add a note (at least 3 characters).'),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('duplicate-reference-note')),
+          'Bank confirmed two credits',
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('duplicate-reference-confirm')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+        await tester.pumpAndSettle();
+        expect(
+          pay.collected.single.referenceNote,
+          'Bank confirmed two credits',
+        );
+      },
+    );
+
+    testWidgets('FEE-01-OBS-04: a cheque needs the bank name and cheque date', (
+      tester,
+    ) async {
+      final (_, pay) = await start(tester);
+      await chooseMethod(tester, 'Cheque');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Cheque number'),
+        '000111',
+      );
+      await tester.tap(_filled('Record payment'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter the bank name.'), findsOneWidget);
+      expect(find.text('Choose the cheque date.'), findsOneWidget);
+      expect(pay.collected, isEmpty);
+    });
+
     testWidgets(
       'DOUBLE-CLICK: pressing Record twice while the first is in flight sends exactly one request',
       (tester) async {
@@ -1597,7 +1678,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('1 invoices'), findsOneWidget);
         await tester.pumpAndSettle();
-        expect(find.textContaining('already billed'), findsWidgets);
+        expect(
+          find.textContaining(RegExp('already billed', caseSensitive: false)),
+          findsWidgets,
+        );
       },
     );
 

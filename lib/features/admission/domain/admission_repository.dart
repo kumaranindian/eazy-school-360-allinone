@@ -304,6 +304,16 @@ abstract class AdmissionRepository {
     String? reason,
   });
 
+  /// ADM-01-OBS-02: the original of [documentType] was checked in person
+  /// (who and when are recorded by the server).
+  Future<void> recordDocumentInPerson({
+    required String schoolId,
+    required String branchId,
+    required String enquiryId,
+    required String documentType,
+    String? note,
+  });
+
   // ---- admission fees (phase 7) ---------------------------------------
 
   Future<List<AdmissionFee>> fetchFees(

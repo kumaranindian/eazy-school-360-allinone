@@ -115,3 +115,38 @@ test('teachers cannot reserve; parents cannot read reservations; admins can chec
   await assertSucceeds(getDoc(doc(as('pem-admin'), 'schools', A, 'parentEmails', 'm@example.com')));
   await assertSucceeds(getDoc(doc(as('pem-admin'), 'schools', A, 'parentEmails', 'none@example.com')));
 });
+
+// STU-02-DEF-02: while a parent's login is on, the email is how they sign in;
+// it changes only through the changeSignInEmail callable.
+async function linkLogin(enabled) {
+  await env.withSecurityRulesDisabled(async (c) => {
+    const d = c.firestore();
+    await setDoc(doc(d, 'users', 'pem-ravi'), {
+      schoolId: A, branchId: 'north', role: 'PARENT', status: 'ACTIVE', email: 'm@example.com', linkedParentId: 'p1',
+      login: { enabled, methods: ['PASSWORD'], effective: enabled ? ['PASSWORD'] : [] }, ...audit('seed'),
+    });
+    await updateDoc(doc(d, ...P('north', 'parents', 'p1')), { linkedUserId: 'pem-ravi' });
+  });
+}
+
+test('STU-02-DEF-02: with an active login the email cannot be cleared or changed from the app', async () => {
+  await linkLogin(true);
+  const db = as('pem-admin');
+  const ref = doc(db, ...P('north', 'parents', 'p1'));
+  const upd = (d) => updateDoc(ref, { ...d, updatedAt: serverTimestamp(), updatedBy: 'pem-admin' });
+  await assertFails(upd({ email: null }));
+  await assertFails(upd({ email: '' }));
+  const b = writeBatch(db);
+  b.update(ref, { email: 'n@example.com', updatedAt: serverTimestamp(), updatedBy: 'pem-admin' });
+  b.set(doc(db, 'schools', A, 'parentEmails', 'n@example.com'), reservation('pem-admin', 'north', 'p1', 'n@example.com'));
+  await assertFails(b.commit());
+  // Nor can the login link be removed to get round it; other edits are fine.
+  await assertFails(upd({ linkedUserId: null }));
+  await assertSucceeds(upd({ phone: '9000000000' }));
+});
+
+test('STU-02-DEF-02: once the login is disabled the email can be cleared', async () => {
+  await linkLogin(false);
+  const ref = doc(as('pem-admin'), ...P('north', 'parents', 'p1'));
+  await assertSucceeds(updateDoc(ref, { email: null, updatedAt: serverTimestamp(), updatedBy: 'pem-admin' }));
+});

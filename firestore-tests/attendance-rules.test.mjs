@@ -349,6 +349,15 @@ test('History entries: authorized, one per revision, immutable, and never forged
   await assertFails(setDoc(hist(ct, 6), historyDoc({ uid: 'att-teacher-ct', revision: 6, sectionId: SEC_B })));
 });
 
+test('ATT-01-OBS-03: the changed-by name is the caller own name, never another person', async () => {
+  await seedWorld();
+  const ct = asUser('att-teacher-ct');
+  const hist = (rev) => doc(ct, ...branch(A, NORTH), 'studentAttendance', `${DATE}_stu-1`, 'history', String(rev));
+  const own = 'T'; // userDoc() names every seeded user T
+  await assertSucceeds(setDoc(hist(1), { ...historyDoc({ uid: 'att-teacher-ct' }), changedByName: own, changedByRole: 'TEACHER' }));
+  await assertFails(setDoc(hist(2), { ...historyDoc({ uid: 'att-teacher-ct', revision: 2 }), changedByName: 'The Principal', changedByRole: 'SCHOOL_ADMIN' }));
+});
+
 // ---------------------------------------------------------------------
 // Atomic class save (what the app actually does)
 // ---------------------------------------------------------------------

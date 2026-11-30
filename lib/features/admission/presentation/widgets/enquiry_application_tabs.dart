@@ -10,6 +10,7 @@ import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/permissions/permission.dart';
 import '../../../../core/tenant/tenant_context_provider.dart';
 import '../../../../core/theme/admin_dashboard_palette.dart';
+import '../../../../core/utils/date_formatting.dart';
 import '../../../academic_setup/presentation/providers/academic_structure_providers.dart';
 import '../../../students/presentation/widgets/parents/parents_ui.dart';
 import '../../domain/admission_application.dart';
@@ -557,6 +558,26 @@ class _DocumentsTabState extends ConsumerState<DocumentsTab> {
     _report(ok, 'Document removed.');
   }
 
+  /// ADM-01-OBS-02: the original was checked at the desk.
+  Future<void> _inPerson(String type, String label) async {
+    final note = await askReason(
+      context,
+      title: 'Verified original in person?',
+      action: 'Record verification',
+      label: 'Note (optional)',
+      required: false,
+    );
+    if (note == null || !mounted) return;
+    final ok = await _c.recordDocumentInPerson(
+      schoolId: _k.schoolId,
+      branchId: _k.branchId,
+      enquiryId: _k.enquiryId,
+      documentType: type,
+      note: note.isEmpty ? null : note,
+    );
+    _report(ok, '$label: original verified in person.');
+  }
+
   Future<void> _view(AdmissionDocument d) => showDialog<void>(
     context: context,
     builder: (_) => DocumentViewerDialog(document: d),
@@ -641,6 +662,7 @@ class _DocumentsTabState extends ConsumerState<DocumentsTab> {
                 busy: busy,
                 uploading: _uploadingType == entry.key,
                 onUpload: () => _upload(entry.key),
+                onInPerson: () => _inPerson(entry.key, entry.value),
                 onView: _view,
                 onVerify: _verify,
                 onReject: _reject,
@@ -664,6 +686,7 @@ class _TypeCard extends StatelessWidget {
   final bool busy;
   final bool uploading;
   final VoidCallback onUpload;
+  final VoidCallback onInPerson;
   final void Function(AdmissionDocument) onView;
   final void Function(AdmissionDocument) onVerify;
   final void Function(AdmissionDocument) onReject;
@@ -678,6 +701,7 @@ class _TypeCard extends StatelessWidget {
     required this.busy,
     required this.uploading,
     required this.onUpload,
+    required this.onInPerson,
     required this.onView,
     required this.onVerify,
     required this.onReject,
@@ -722,7 +746,9 @@ class _TypeCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  d.isPdf
+                  d.inPerson
+                      ? Icons.how_to_reg_outlined
+                      : d.isPdf
                       ? Icons.picture_as_pdf_outlined
                       : Icons.image_outlined,
                   color: p.textSecondary,
@@ -733,11 +759,18 @@ class _TypeCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        d.fileName,
+                        d.inPerson ? 'Original verified in person' : d.fileName,
                         style: t.bodyLarge?.copyWith(color: p.textPrimary),
                       ),
                       Text(
-                        fileSizeText(d.sizeBytes),
+                        d.inPerson
+                            ? [
+                                if (d.verifiedAt != null)
+                                  formatDisplayDate(d.verifiedAt!),
+                                if (d.verificationNote != null)
+                                  d.verificationNote!,
+                              ].join(' · ')
+                            : fileSizeText(d.sizeBytes),
                         style: t.bodySmall?.copyWith(color: p.textSecondary),
                       ),
                       if (d.rejectionReason != null &&
@@ -758,10 +791,11 @@ class _TypeCard extends StatelessWidget {
               spacing: 8,
               runSpacing: 4,
               children: [
-                OutlinedButton(
-                  onPressed: busy ? null : () => onView(d),
-                  child: const Text('View'),
-                ),
+                if (!d.inPerson)
+                  OutlinedButton(
+                    onPressed: busy ? null : () => onView(d),
+                    child: const Text('View'),
+                  ),
                 if (open && d.status == DocumentStatus.uploaded) ...[
                   FilledButton.tonal(
                     onPressed: busy ? null : () => onVerify(d),
@@ -793,9 +827,21 @@ class _TypeCard extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.upload_file_outlined),
-                label: Text(uploading ? 'Uploading…' : 'Upload'),
+                label: Text(uploading ? 'Uploading…' : 'Upload file'),
               ),
             ),
+            if (!documents.any((d) => d.status == DocumentStatus.verified)) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: ValueKey('doc-in-person-$typeKey'),
+                  onPressed: busy ? null : onInPerson,
+                  icon: const Icon(Icons.how_to_reg_outlined),
+                  label: const Text('Verified original in person'),
+                ),
+              ),
+            ],
           ],
         ],
       ),

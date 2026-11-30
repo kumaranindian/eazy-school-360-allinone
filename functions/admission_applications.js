@@ -171,6 +171,7 @@ async function createApplication(ctx, uid, token, data) {
       source: e.source,
       academicYearId: e.academicYearId,
       classId: e.interestedClassId,
+      ageCheck: e.ageCheck || null,
       guardians: e.guardians,
       primaryPhone: e.primaryPhone,
       address: e.address,
@@ -211,9 +212,11 @@ async function updateApplication(ctx, uid, token, data) {
     if (data.baseRevision !== undefined && data.baseRevision !== app.data.revision) return { error: 'ABORTED', reason: 'changed by someone else; reload' };
     // Same field rules as an enquiry; the source is carried over, not edited.
     const keepSource = { ...c.settings, sources: [a.trim(app.data.source) || 'Other'] };
-    const parsed = a.validateEnquiry({ ...input, source: keepSource.sources[0], remarks: null }, keepSource, { today: c.today });
-    if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(parsed.errors) };
+    const parsed = a.validateEnquiry({ ...input, source: keepSource.sources[0], remarks: null }, keepSource, { today: c.today, countryCode: await a.schoolCountry(db, c.schoolId) });
+    if (parsed.errors) return a.invalidFields(parsed.errors);
     const v = parsed.value;
+    const age = await a.enquiryAgeCheck(db, { schoolId: c.schoolId, branchId: c.branchId, uid, today: c.today, dobKey: v.student.dateOfBirth, academicYearId: v.academicYearId, classId: v.interestedClassId, firstName: v.student.firstName, overrideReason: input.ageOverrideReason, previous: app.data.ageCheck });
+    if (age.error) return age;
     const notes = a.trim(input.submissionNotes);
     if (notes.length > 1000) return { error: 'INVALID_ARGUMENT', reason: 'submissionNotes: up to 1000 characters' };
     const rev = app.data.revision + 1;
@@ -222,6 +225,7 @@ async function updateApplication(ctx, uid, token, data) {
       studentName: v.studentName,
       academicYearId: v.academicYearId,
       classId: v.interestedClassId,
+      ageCheck: age.ageCheck,
       guardians: v.guardians,
       primaryPhone: v.primaryPhone,
       address: v.address,
@@ -261,7 +265,7 @@ async function submitApplication(ctx, uid, token, data) {
     if (app.data.status !== DRAFT) return { error: 'FAILED_PRECONDITION', reason: 'only a draft application can be submitted' };
     if (data.baseRevision !== undefined && data.baseRevision !== app.data.revision) return { error: 'ABORTED', reason: 'changed by someone else; reload' };
     const problems = submissionProblems(app.data);
-    if (Object.keys(problems).length) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(problems) };
+    if (Object.keys(problems).length) return a.invalidFields(problems);
     if (!a.canTransition(cur.data.status, 'APPLICATION_SUBMITTED')) return { error: 'FAILED_PRECONDITION', reason: `the enquiry is ${cur.data.status}; resume or reopen it before submitting` };
     const rev = logEvent(tx, ctx, app, 'SUBMITTED', { from: DRAFT, to: SUBMITTED, comment: null }, uid);
     tx.update(app.ref, { status: SUBMITTED, submittedAt: now, submittedBy: uid, revision: rev, updatedAt: now, updatedBy: uid });
@@ -380,7 +384,7 @@ async function requestDocumentUpload(ctx, uid, token, data) {
   if (c.error) return c;
   const { db, now } = ctx;
   const parsed = validateUploadRequest(data.document, c.settings);
-  if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(parsed.errors) };
+  if (parsed.errors) return a.invalidFields(parsed.errors);
   const requestId = data.requestId;
   if (requestId !== undefined && !(a.isStr(requestId) && REQUEST_ID.test(requestId))) return { error: 'INVALID_ARGUMENT', reason: 'requestId: 8-64 letters, digits, - or _' };
   const id = requestId ? `${c.enquiryId}__${requestId}` : docCol(db, c.schoolId, c.branchId).doc().id;
@@ -488,6 +492,63 @@ async function verifyDocument(ctx, uid, token, data) {
   }, { maxAttempts: 10 });
 }
 
+/**
+ * ADM-01-OBS-02: the office checked the ORIGINAL at the desk instead of an
+ * upload. Recorded as a VERIFIED document with no file (`mode: IN_PERSON`),
+ * who and when, and an optional note; it counts towards the required
+ * documents and appears in the history. One per type while it is in use.
+ */
+async function recordDocumentInPerson(ctx, uid, token, data) {
+  const c = await context(ctx, uid, token, data);
+  if (c.error) return c;
+  const { db, now } = ctx;
+  const types = a.documentTypesOf(c.settings);
+  const type = a.trim(data.documentType);
+  if (!Object.prototype.hasOwnProperty.call(types, type)) return a.invalidFields({ documentType: 'choose a document type of this school' });
+  const note = a.trim(data.note);
+  if (note.length > 200) return a.invalidFields({ note: 'keep the note under 200 characters' });
+  const requestId = data.requestId;
+  if (requestId !== undefined && !(a.isStr(requestId) && REQUEST_ID.test(requestId))) return { error: 'INVALID_ARGUMENT', reason: 'requestId: 8-64 letters, digits, - or _' };
+  const id = requestId ? `${c.enquiryId}__${requestId}` : docCol(db, c.schoolId, c.branchId).doc().id;
+  return db.runTransaction(async (tx) => {
+    const app = await loadApplication(tx, c);
+    if (!app) return { error: 'NOT_FOUND' };
+    const ref = docCol(db, c.schoolId, c.branchId).doc(id);
+    const existing = await tx.get(ref);
+    if (existing.exists) return { result: { id, status: existing.data().status, duplicate: true } };
+    if (!OPEN_APPLICATION.includes(app.data.status)) return { error: 'FAILED_PRECONDITION', reason: 'documents can only be added while the application is open' };
+    const same = await tx.get(docCol(db, c.schoolId, c.branchId).where('applicationId', '==', c.enquiryId).where('type', '==', type).where('status', '==', VERIFIED).limit(1));
+    if (same.docs.length) return { error: 'FAILED_PRECONDITION', reason: `${types[type]} is already verified` };
+    const rev = logEvent(tx, ctx, app, 'DOCUMENT_VERIFIED_IN_PERSON', { documentType: type, documentId: id, comment: note || null }, uid);
+    tx.update(app.ref, { revision: rev, updatedAt: now, updatedBy: uid });
+    tx.set(ref, {
+      schoolId: c.schoolId,
+      branchId: c.branchId,
+      enquiryId: c.enquiryId,
+      applicationId: c.enquiryId,
+      type,
+      label: types[type],
+      mode: 'IN_PERSON',
+      fileName: null,
+      contentType: null,
+      sizeBytes: 0,
+      storagePath: null,
+      status: VERIFIED,
+      uploadedAt: null,
+      verifiedAt: now,
+      verifiedBy: uid,
+      verificationNote: note || null,
+      rejectionReason: null,
+      revision: 1,
+      createdAt: now,
+      createdBy: uid,
+      updatedAt: now,
+      updatedBy: uid,
+    });
+    return { result: { id, status: VERIFIED, duplicate: false } };
+  }, { maxAttempts: 10 });
+}
+
 /** Takes a document out of use (kept for the record; the stored file is not deleted). */
 async function removeDocument(ctx, uid, token, data) {
   const c = await context(ctx, uid, token, data);
@@ -579,6 +640,7 @@ module.exports = {
   requestDocumentUpload,
   confirmDocumentUpload,
   verifyDocument,
+  recordDocumentInPerson,
   removeDocument,
   cleanupAbandonedUploads,
 };

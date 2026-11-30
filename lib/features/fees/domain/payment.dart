@@ -1,3 +1,5 @@
+import '../../../core/audit/actor.dart';
+import 'fee_extras.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/firestore_fields.dart';
@@ -35,6 +37,17 @@ class Payment {
   final PaymentStatus status;
   final DateTime? createdAt;
 
+  /// Names, not emails: the collector's role at the time.
+  final String? collectorRole;
+
+  /// FEE-01-DEF-04: why a reused reference was recorded anyway.
+  final String? referenceNote;
+
+  /// FEE-01-OBS-04: RECEIVED, CLEARED or BOUNCED (cheques only).
+  final String? chequeStatus;
+  final String? bankName;
+  final String? chequeDateKey;
+
   const Payment({
     required this.paymentId,
     required this.schoolId,
@@ -58,9 +71,20 @@ class Payment {
     required this.collectorName,
     this.status = PaymentStatus.active,
     this.createdAt,
+    this.collectorRole,
+    this.referenceNote,
+    this.chequeStatus,
+    this.bankName,
+    this.chequeDateKey,
   });
 
   bool get isActive => status == PaymentStatus.active;
+
+  /// A cheque not yet cleared (shown apart on the fees dashboard).
+  bool get isUnclearedCheque =>
+      method == PaymentMethod.cheque &&
+      isActive &&
+      (chequeStatus ?? 'RECEIVED') == 'RECEIVED';
 
   String get methodDisplay =>
       method == PaymentMethod.other && (methodLabel ?? '').trim().isNotEmpty
@@ -97,6 +121,11 @@ class Payment {
       d[FirestoreFields.status] as String? ?? 'ACTIVE',
     ),
     createdAt: (d[FirestoreFields.createdAt] as Timestamp?)?.toDate(),
+    collectorRole: d['collectorRole'] as String?,
+    referenceNote: d['referenceNote'] as String?,
+    chequeStatus: d['chequeStatus'] as String?,
+    bankName: d['bankName'] as String?,
+    chequeDateKey: d['chequeDateKey'] as String?,
   );
 }
 
@@ -135,6 +164,24 @@ class Receipt {
   final PaymentStatus status;
   final DateTime? createdAt;
 
+  /// FEE-01-OBS-03: the fee heads this payment covers.
+  final List<ReceiptLine> covers;
+
+  /// Shown as "Name (Role)" (names, not emails).
+  final String? collectorRole;
+
+  /// FEE-01-OBS-04: cheque details.
+  final String? bankName;
+  final String? chequeDateKey;
+
+  /// "Collected by" as shown: "Farid Khan (Finance)".
+  String get collectorLabel =>
+      Actor.label(collectorName, collectorRole, fallback: '—');
+
+  /// "Rupees One Thousand only".
+  String get amountInWords =>
+      AmountInWords.money(amountMinor, currency: currency);
+
   const Receipt({
     required this.receiptId,
     required this.schoolId,
@@ -164,6 +211,10 @@ class Receipt {
     this.currency = 'INR',
     this.status = PaymentStatus.active,
     this.createdAt,
+    this.covers = const [],
+    this.collectorRole,
+    this.bankName,
+    this.chequeDateKey,
   });
 
   bool get isReversed => status == PaymentStatus.reversed;
@@ -209,6 +260,13 @@ class Receipt {
       d[FirestoreFields.status] as String? ?? 'ACTIVE',
     ),
     createdAt: (d[FirestoreFields.createdAt] as Timestamp?)?.toDate(),
+    covers: [
+      for (final c in (d['covers'] as List?) ?? const [])
+        if (c is Map) ReceiptLine.fromMap(Map<String, dynamic>.from(c)),
+    ],
+    collectorRole: d['collectorRole'] as String?,
+    bankName: d['bankName'] as String?,
+    chequeDateKey: d['chequeDateKey'] as String?,
   );
 }
 

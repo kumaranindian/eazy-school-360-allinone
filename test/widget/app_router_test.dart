@@ -6,6 +6,7 @@ import 'package:eazy_school_360/core/permissions/user_role.dart';
 import 'package:eazy_school_360/core/routing/app_router.dart';
 import 'package:eazy_school_360/core/routing/app_routes.dart';
 import 'package:eazy_school_360/features/authentication/domain/app_user.dart';
+import 'package:eazy_school_360/features/authentication/domain/login_method.dart';
 import 'package:eazy_school_360/features/authentication/presentation/providers/auth_providers.dart';
 import 'package:eazy_school_360/features/school_setup/domain/school.dart';
 import 'package:eazy_school_360/features/school_setup/domain/school_status.dart';
@@ -121,6 +122,43 @@ void main() {
         expect(_location(container), AppRoutes.dashboard, reason: start);
         expect(find.textContaining('platform role'), findsNothing);
       }
+    },
+  );
+
+  testWidgets(
+    'PAR-01-DEF-01: a temporary password goes straight to change-password; '
+    'the dashboard and other pages never open first',
+    (tester) async {
+      final container = await _pumpSignedIn(
+        tester,
+        profile: UserProfile(
+          userId: _uid,
+          schoolId: 'school-1',
+          branchId: 'main',
+          name: 'Ravi Parent',
+          email: 'grace@example.com',
+          role: UserRole.parent,
+          status: UserStatus.active,
+          login: const LoginState(
+            enabled: true,
+            methods: [LoginMethod.password],
+            effective: [LoginMethod.password],
+            mustChangePassword: true,
+          ),
+        ),
+      );
+      expect(_location(container), AppRoutes.changePassword);
+      for (final start in [
+        AppRoutes.login,
+        '/?from=%2Fstudents',
+        AppRoutes.dashboard,
+        '/fees',
+      ]) {
+        container.read(appRouterProvider).go(start);
+        await tester.pumpAndSettle();
+        expect(_location(container), AppRoutes.changePassword, reason: start);
+      }
+      expect(find.text('Choose your own password'), findsOneWidget);
     },
   );
 

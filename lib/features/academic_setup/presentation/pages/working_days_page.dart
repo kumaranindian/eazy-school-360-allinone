@@ -504,6 +504,21 @@ class _WorkingDaysPageState extends ConsumerState<WorkingDaysPage> {
                             ),
                           ],
                           if (canManage) ...[
+                            if (!configured && !dirty)
+                              Padding(
+                                key: const ValueKey(
+                                  'weekly-offs-defaults-hint',
+                                ),
+                                padding: const EdgeInsets.only(
+                                  top: AppSpacing.md,
+                                ),
+                                child: Text(
+                                  'These are the default weekly offs. '
+                                  'Confirm them (or change them first) to '
+                                  'complete this setup step.',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
                             const SizedBox(height: AppSpacing.md),
                             OverflowBar(
                               alignment: MainAxisAlignment.end,
@@ -520,6 +535,7 @@ class _WorkingDaysPageState extends ConsumerState<WorkingDaysPage> {
                                 // as they are (SET-01-OBS-03), which also
                                 // completes the setup checklist step.
                                 FilledButton(
+                                  key: const ValueKey('weekly-offs-save'),
                                   onPressed:
                                       ((!dirty && configured) || isSaving)
                                       ? null
@@ -537,7 +553,11 @@ class _WorkingDaysPageState extends ConsumerState<WorkingDaysPage> {
                                             strokeWidth: 2,
                                           ),
                                         )
-                                      : const Text('Save'),
+                                      : Text(
+                                          !configured && !dirty
+                                              ? 'Confirm defaults'
+                                              : 'Save',
+                                        ),
                                 ),
                               ],
                             ),

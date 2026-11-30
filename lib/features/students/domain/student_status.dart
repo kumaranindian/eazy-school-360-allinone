@@ -7,7 +7,8 @@ enum StudentStatus {
   inactive,
   transferred,
   graduated,
-  left;
+  left,
+  withdrawn;
 
   static const Map<StudentStatus, String> _wireValues = {
     StudentStatus.active: 'ACTIVE',
@@ -15,6 +16,7 @@ enum StudentStatus {
     StudentStatus.transferred: 'TRANSFERRED',
     StudentStatus.graduated: 'GRADUATED',
     StudentStatus.left: 'LEFT',
+    StudentStatus.withdrawn: 'WITHDRAWN',
   };
 
   String get wireValue => _wireValues[this]!;
@@ -32,11 +34,23 @@ enum StudentStatus {
       case StudentStatus.transferred:
         return 'Transferred';
       case StudentStatus.graduated:
-        return 'Graduated';
+        return 'Passed out';
       case StudentStatus.left:
         return 'Left';
+      case StudentStatus.withdrawn:
+        return 'Withdrawn';
     }
   }
+
+  /// Left / Withdrawn / Passed out (STU-01-DEF-06): the placement is closed
+  /// and the student comes back only through Re-admit.
+  bool get isLeaving =>
+      this == StudentStatus.left ||
+      this == StudentStatus.withdrawn ||
+      this == StudentStatus.graduated;
+
+  /// Transfer / promote is offered only for an active student.
+  bool get canMove => this == StudentStatus.active;
 
   /// Whether this status still represents a student actively enrolled at
   /// the school — used to default list views to the "current roster".

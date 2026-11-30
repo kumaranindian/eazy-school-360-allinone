@@ -163,9 +163,13 @@ async function submitPublicEnquiry(ctx, _uid, _token, data) {
     guardians: [{ name: guardian.name, phone: guardian.phone, email: guardian.email, relationship: guardian.relationship }],
     address: e.address,
     remarks: null,
-  }, settings, { today });
-  if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(parsed.errors) };
+  }, settings, { today, countryCode: (p.school && p.school.countryCode) || 'IN' });
+  if (parsed.errors) return a.invalidFields(parsed.errors);
   const value = parsed.value;
+  // The public form cannot override the class age band; it is flagged for staff.
+  const age = await a.enquiryAgeCheck(db, { schoolId: p.schoolId, branchId: p.branchId, today, dobKey: value.student.dateOfBirth, academicYearId: value.academicYearId, classId: value.interestedClassId, firstName: value.student.firstName, publicForm: true });
+  if (age.error) return age;
+  value.ageCheck = age.ageCheck;
 
   // Rate limits (after validation so a typo does not burn the allowance).
   const nowMs = a.wall(ctx).getTime();

@@ -1,4 +1,5 @@
 import '../permissions/permission.dart';
+import '../permissions/user_role.dart';
 
 /// Centralized route path constants. Add one line here per new top-level
 /// route instead of letting path strings scatter through the app — future
@@ -239,6 +240,16 @@ abstract final class AppRoutes {
   /// `fullPath` for exactly this reason: a static route's `fullPath` and
   /// `matchedLocation` are identical, so this is a safe, non-breaking
   /// lookup key for every pre-Milestone-3 route too.
+  /// STF-01 remark: entries kept OUT of a role's side menu and dashboard
+  /// although the role may open the page read-only (a teacher reads setup
+  /// and users for their own screens). Keep "My profile".
+  static const Map<UserRole, Set<String>> hiddenInMenu = {
+    UserRole.teacher: {settings, users},
+  };
+
+  static bool shownInMenu(UserRole role, String path) =>
+      !(hiddenInMenu[role]?.contains(path) ?? false);
+
   static const Map<String, Permission> requiredPermissions = {
     school: Permission.manageSchool,
     users: Permission.viewUsers,

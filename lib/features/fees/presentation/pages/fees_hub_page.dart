@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/permissions/permission.dart';
 import '../../../../core/theme/app_spacing.dart';
+import '../../../../shared/paging/reload_on_return.dart';
 import '../../../../shared/dashboard/home_widgets.dart';
 import '../../../../shared/error/error_view.dart';
 import '../../domain/fee_dates.dart';
@@ -28,13 +29,33 @@ class FeesHubPage extends StatelessWidget {
   }
 }
 
-class _Hub extends ConsumerWidget {
+class _Hub extends ConsumerStatefulWidget {
   final FeeContext fee;
 
   const _Hub({required this.fee});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_Hub> createState() => _HubState();
+}
+
+/// FEE-01-DEF-05: fresh totals each time the page opens (and comes back
+/// into view), as well as after every money change.
+class _HubState extends ConsumerState<_Hub> with ReloadOnReturn {
+  FeeContext get fee => widget.fee;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.invalidate(feeSummaryProvider);
+    });
+  }
+
+  @override
+  void onReturn() => ref.invalidate(feeSummaryProvider);
+
+  @override
+  Widget build(BuildContext context) {
     final key = (
       schoolId: fee.schoolId,
       branchId: fee.branchId,
@@ -318,6 +339,7 @@ class _AmountTile extends StatelessWidget {
   final String? hint;
 
   const _AmountTile({
+    super.key,
     required this.icon,
     required this.color,
     required this.value,
@@ -441,6 +463,15 @@ class _Totals extends StatelessWidget {
         label: 'Not yet due',
         hint: 'balance still within due date',
       ),
+      if (summary.unclearedChequeCount > 0)
+        _AmountTile(
+          key: const ValueKey('uncleared-cheques'),
+          icon: Icons.fact_check_outlined,
+          color: context.brandTone(AppColors.gold),
+          value: m(summary.unclearedChequeMinor),
+          label: 'Cheques not cleared',
+          hint: '${summary.unclearedChequeCount} cheques awaiting the bank',
+        ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

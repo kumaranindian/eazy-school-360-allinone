@@ -219,6 +219,47 @@ void main() {
       expect(s['id'], isNull);
     });
 
+    testWidgets(
+      'FEE-05-DEF-01: a bad percentage shows under the percentage field, not the name',
+      (tester) async {
+        final repo = FakePayrollRepository();
+        await _pump(
+          tester,
+          repo,
+          start: '/payroll/components',
+          role: UserRole.schoolAdmin,
+        );
+        await tester.tap(find.byKey(const ValueKey('component-add')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('component-name')),
+          'Special allowance',
+        );
+        await tester.tap(find.text(PayCalc.fixed.label));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(PayCalc.percent.label).last);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('component-percent')),
+          '120',
+        );
+        await tester.tap(find.byKey(const ValueKey('component-save')));
+        await tester.pumpAndSettle();
+        final percent = tester.widget<TextField>(
+          find.byKey(const ValueKey('component-percent')),
+        );
+        final name = tester.widget<TextField>(
+          find.byKey(const ValueKey('component-name')),
+        );
+        expect(
+          percent.decoration!.errorText,
+          'Enter a percentage up to 100 (for example 12.5).',
+        );
+        expect(name.decoration!.errorText, isNull);
+        expect(repo.savedComponents, isEmpty);
+      },
+    );
+
     testWidgets('a duplicate name is refused before it is sent', (
       tester,
     ) async {

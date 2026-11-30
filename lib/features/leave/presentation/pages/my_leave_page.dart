@@ -18,6 +18,9 @@ import '../../../../shared/dashboard/home_widgets.dart';
 import '../../../../shared/error/empty_view.dart';
 import '../../../../shared/error/error_view.dart';
 import '../../../../shared/loading/async_value_widget.dart';
+import '../../../academic_setup/domain/academic_year.dart';
+import '../../../academic_setup/domain/academic_year_status.dart';
+import '../../../academic_setup/presentation/providers/academic_structure_providers.dart';
 import '../../../attendance/domain/attendance_date.dart';
 import '../../../fees/presentation/pages/parent_fees_page.dart'
     show linkedChildrenProvider;
@@ -418,12 +421,25 @@ class _StaffBody extends ConsumerWidget {
       subjectId: staff.staffId,
     );
     final applications = ref.watch(subjectLeaveProvider(key));
-    // The active leave year's balances. The year is the academic year the
-    // most recent application used, else resolved on the apply page.
-    final yearId = applications.value
-        ?.map((a) => a.academicYearId)
-        .whereType<String>()
+    // LV-01-OBS-01: the leave year is the branch's ACTIVE academic year (not
+    // the year of the latest application, so balances show before any leave
+    // is taken); the latest application's year only when none is active.
+    final years =
+        ref
+            .watch(
+              academicYearsProvider((schoolId: schoolId, branchId: branchId)),
+            )
+            .value ??
+        const <AcademicYear>[];
+    final activeYear = years
+        .where((y) => y.status == AcademicYearStatus.active)
         .firstOrNull;
+    final yearId =
+        activeYear?.academicYearId ??
+        applications.value
+            ?.map((a) => a.academicYearId)
+            .whereType<String>()
+            .firstOrNull;
     final balances = yearId == null
         ? const AsyncValue<List<LeaveBalance>>.data([])
         : ref.watch(
@@ -481,7 +497,34 @@ class _StaffBody extends ConsumerWidget {
         balances.when(
           loading: () => const LinearProgressIndicator(),
           error: (e, _) => Text(userMessageFor(e)),
-          data: (list) {
+          data: (stored) {
+            // Types with no balance document yet show the policy's figures
+            // (pro-rated for a joiner when the type says so).
+            final list = [...stored];
+            if (activeYear != null && yearId == activeYear.academicYearId) {
+              final have = {for (final b in stored) b.typeId};
+              for (final t in types) {
+                if (!t.isActive ||
+                    !t.tracksBalance ||
+                    have.contains(t.typeId) ||
+                    !t.appliesToRole(tenant.role.wireValue) ||
+                    !t.appliesToEmployment(staff.employmentType.wireValue)) {
+                  continue;
+                }
+                list.add(
+                  LeaveBalanceMath.fromPolicyFor(
+                    type: t,
+                    schoolId: schoolId,
+                    branchId: branchId,
+                    staffId: staff.staffId,
+                    academicYearId: activeYear.academicYearId,
+                    startKey: AttendanceDate.key(activeYear.startDate.toUtc()),
+                    endKey: AttendanceDate.key(activeYear.endDate.toUtc()),
+                    joiningKey: AttendanceDate.key(staff.joiningDate),
+                  ),
+                );
+              }
+            }
             if (list.isEmpty) {
               return Text(
                 'No leave balance has been set up for you yet. A balance '
@@ -550,7 +593,11 @@ class _BalanceCard extends StatelessWidget {
                 LeaveUnits.formatDays(figures.available),
                 style: theme.textTheme.headlineSmall,
               ),
-              Text('available', style: theme.textTheme.bodySmall),
+              // "2 of 2 available" (LV-01-OBS-01)
+              Text(
+                'of ${LeaveUnits.formatDays(figures.accrued + figures.carryForward + figures.adjustments)} available',
+                style: theme.textTheme.bodySmall,
+              ),
               const Divider(),
               Text(
                 'Granted ${LeaveUnits.format(figures.accrued + figures.carryForward + figures.adjustments)} · '

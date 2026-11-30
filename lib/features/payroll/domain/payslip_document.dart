@@ -4,7 +4,9 @@ library;
 
 import '../../expenses/domain/expense.dart' show PaymentMode;
 import 'payroll.dart';
+import 'payroll_preview.dart' show UnmarkedDays, paidDaysText, totalDaysFrom;
 import 'payroll_run.dart';
+import 'payslip_attendance.dart';
 
 class PayslipDocLine {
   final String name;
@@ -39,6 +41,10 @@ class PayslipDocument {
   final String? paidDate;
   final String? paymentMode;
   final int workingDays;
+
+  /// The days pay was counted over: the calendar days of the month
+  /// (holidays and weekly offs are paid), or the school days on older runs.
+  final int totalDays;
   final double paidDays;
   final double unpaidDays;
   final List<PayslipDocLine> lines;
@@ -46,6 +52,14 @@ class PayslipDocument {
   final int deductionsMinor;
   final int netMinor;
   final int unrecoveredDeductionMinor;
+
+  /// The calculator's day counts (present, late, halfDay, absent, unmarked,
+  /// paidLeave, unpaidLeave, notEmployed, holiday, weeklyOff), as stored on
+  /// the payslip.
+  final Map<String, num> days;
+
+  /// Whether days nobody marked were paid, as the run was calculated.
+  final bool unmarkedPaid;
 
   const PayslipDocument({
     required this.schoolName,
@@ -57,6 +71,7 @@ class PayslipDocument {
     required this.paidDate,
     required this.paymentMode,
     required this.workingDays,
+    int? totalDays,
     required this.paidDays,
     required this.unpaidDays,
     required this.lines,
@@ -64,7 +79,28 @@ class PayslipDocument {
     required this.deductionsMinor,
     required this.netMinor,
     this.unrecoveredDeductionMinor = 0,
-  });
+    this.days = const {},
+    this.unmarkedPaid = true,
+  }) : totalDays = totalDays ?? workingDays;
+
+  /// "Paid 28 of 30 days" (or "... of 21 school days" on older runs).
+  String get paidDaysLabel => paidDaysText(paidDays, totalDays, workingDays);
+
+  /// The attendance table printed on the payslip.
+  PayslipAttendance get attendance => PayslipAttendance.from(
+    days: days,
+    unmarkedPaid: unmarkedPaid,
+    workingDays: workingDays,
+    totalDays: totalDays,
+    paidDays: paidDays,
+    unpaidDays: unpaidDays,
+  );
+
+  static Map<String, num> daysFrom(Object? v) => {
+    if (v is Map)
+      for (final e in v.entries)
+        if (e.key is String && e.value is num) e.key as String: e.value as num,
+  };
 
   Iterable<PayslipDocLine> get earnings =>
       lines.where((l) => l.kind == PayKind.earning);
@@ -95,6 +131,7 @@ class PayslipDocument {
       paidDate: m['paidDate'] as String?,
       paymentMode: m['paymentMode'] as String?,
       workingDays: (m['workingDays'] as num?)?.toInt() ?? 0,
+      totalDays: totalDaysFrom(m),
       paidDays: (m['paidDays'] as num?)?.toDouble() ?? 0,
       unpaidDays: (m['unpaidDays'] as num?)?.toDouble() ?? 0,
       lines: [
@@ -119,6 +156,9 @@ class PayslipDocument {
       netMinor: (m['netMinor'] as num?)?.toInt() ?? 0,
       unrecoveredDeductionMinor:
           (m['unrecoveredDeductionMinor'] as num?)?.toInt() ?? 0,
+      days: daysFrom(m['days']),
+      unmarkedPaid:
+          UnmarkedDays.fromWire(m['unmarkedDays']) == UnmarkedDays.paid,
     );
   }
 
@@ -138,6 +178,7 @@ class PayslipDocument {
     paidDate: run.paidDate,
     paymentMode: run.paymentMode,
     workingDays: p.row.workingDays,
+    totalDays: p.row.totalDays,
     paidDays: p.row.paidDays,
     unpaidDays: p.row.unpaidDays,
     lines: [
@@ -161,6 +202,8 @@ class PayslipDocument {
     deductionsMinor: p.row.deductionsMinor,
     netMinor: p.row.netMinor,
     unrecoveredDeductionMinor: p.unrecoveredDeductionMinor,
+    days: p.days,
+    unmarkedPaid: run.unmarkedDays == UnmarkedDays.paid,
   );
 }
 

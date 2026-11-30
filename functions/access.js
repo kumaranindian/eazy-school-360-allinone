@@ -84,6 +84,9 @@ function methodAllowed(profile, token) {
   if (profile.schoolAccess === 'SUSPENDED') return false;
   const l = profile.login;
   if (l == null) return true;
+  // PAR-01-DEF-01: a password session with a temporary password does nothing
+  // until it is changed (mirrors activeAndAllowed() in firestore.rules).
+  if (l.mustChangePassword === true && signInMethod(token) === 'PASSWORD') return false;
   return l.enabled === true && Array.isArray(l.effective) && l.effective.includes(signInMethod(token));
 }
 
@@ -340,6 +343,12 @@ async function setLoginAccess(ctx, callerUid, token, data) {
   if (txn.fail) return { error: txn.fail };
   const { before, user } = txn;
 
+  // STU-02-DEF-02: a disabled login disables the Auth user too (it cannot
+  // sign in or refresh a token at all), and enabling turns it back on.
+  await auth.updateUser(uid, { disabled: !data.enabled }).catch((e) => {
+    if (e.code !== 'auth/user-not-found') throw e; // no account to switch
+  });
+
   // Prompt revocation of existing sessions. Rules already refuse the old
   // tokens' Firestore/Storage access; this also stops silent ID-token
   // refresh. Revoking when only widening access is unnecessary.
@@ -571,5 +580,6 @@ module.exports = {
   updateSchoolAuthSettings,
   recomputeSchool,
   audit,
+  loadRecord,
   newId: () => crypto.randomBytes(16).toString('hex'),
 };

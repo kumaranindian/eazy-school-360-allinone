@@ -178,6 +178,7 @@ void main() {
           'dueOffsetDays',
           'description',
           'paymentInstructions',
+          'lateFee',
           'status',
           'updatedAt',
           'updatedBy',

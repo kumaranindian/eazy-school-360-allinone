@@ -108,12 +108,12 @@ test('the CSV: one row per person, one column per component, one-off items, tota
   const out = (await reg.exportPayrollRegister(ctx, 'fin', T, base())).result;
   assert.deepEqual([out.rows, out.currency, out.period], [2, 'INR', '2026-11']);
   const lines = out.csv.split('\r\n');
-  assert.equal(lines[0], 'employee_code,name,working_days,paid_days,unpaid_days,Basic salary,HRA,one_off_earnings,Provident fund,one_off_deductions,total_earnings,total_deductions,net_pay,currency,payment_mode,paid_date');
+  assert.equal(lines[0], 'employee_code,name,working_days,days_in_month,paid_days,unpaid_days,Basic salary,HRA,one_off_earnings,Provident fund,one_off_deductions,total_earnings,total_deductions,net_pay,currency,payment_mode,paid_date');
   const asha = lines.find((l) => l.startsWith('E1,'));
-  assert.equal(asha, 'E1,Asha Rao,21,21,0,21000.00,8400.00,5000.00,2520.00,0.00,34400.00,2520.00,31880.00,INR,BANK_TRANSFER,2026-11-30');
+  assert.equal(asha, 'E1,Asha Rao,21,30,30,0,21000.00,8400.00,5000.00,2520.00,0.00,34400.00,2520.00,31880.00,INR,BANK_TRANSFER,2026-11-30');
   const bala = lines.find((l) => l.includes('HYPERLINK'));
   assert.ok(bala.endsWith(',42000.00,0.00,0.00,0.00,1000.00,42000.00,1000.00,41000.00,INR,BANK_TRANSFER,2026-11-30'), bala);
-  assert.equal(lines[lines.length - 1], 'TOTAL,2 staff,,,,63000.00,8400.00,5000.00,2520.00,1000.00,76400.00,3520.00,72880.00,INR,,');
+  assert.equal(lines[lines.length - 1], 'TOTAL,2 staff,,,,,63000.00,8400.00,5000.00,2520.00,1000.00,76400.00,3520.00,72880.00,INR,,');
   assert.equal(lines.length, 4, 'header, two people, totals');
 });
 

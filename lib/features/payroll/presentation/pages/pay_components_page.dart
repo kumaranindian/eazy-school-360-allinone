@@ -60,6 +60,12 @@ class _Components extends ConsumerWidget {
             percentBp: result.percentBp,
           );
       _refresh(ref);
+      // FEE-05-DEF-02: say it worked; the list above reloads at once.
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Pay component "${result.name}" saved.')),
+        );
+      }
     } catch (e) {
       if (context.mounted) _toast(context, e);
     }
@@ -85,6 +91,15 @@ class _Components extends ConsumerWidget {
             active: active,
           );
       _refresh(ref);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '"${c.name}" ${active ? 'switched on' : 'switched off'}.',
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (context.mounted) _toast(context, e);
     }
@@ -195,7 +210,10 @@ class _ComponentDialogState extends State<_ComponentDialog> {
   late PayKind _kind = widget.current?.kind ?? PayKind.earning;
   late PayCalc _calc = widget.current?.calc ?? PayCalc.fixed;
   late String? _basis = widget.current?.basisComponentId;
-  String? _error;
+  // FEE-05-DEF-01: each message under its own field.
+  String? _nameError;
+  String? _basisError;
+  String? _percentError;
 
   bool get _isNew => widget.current == null;
 
@@ -217,18 +235,25 @@ class _ComponentDialogState extends State<_ComponentDialog> {
       widget.all,
       exceptId: widget.current?.id,
     );
-    if (nameError != null) return setState(() => _error = nameError);
     int? bp;
+    String? basisError;
+    String? percentError;
     if (_calc == PayCalc.percent) {
       bp = parsePercentBp(_percent.text);
       if (bp == null) {
-        return setState(
-          () => _error = 'Enter a percentage up to 100 (for example 12.5).',
-        );
+        percentError = 'Enter a percentage up to 100 (for example 12.5).';
       }
       if (_isNew && _basis == null) {
-        return setState(() => _error = 'Choose what the percentage is of.');
+        basisError = 'Choose what the percentage is of.';
       }
+    }
+    setState(() {
+      _nameError = nameError;
+      _basisError = basisError;
+      _percentError = percentError;
+    });
+    if (nameError != null || basisError != null || percentError != null) {
+      return;
     }
     Navigator.pop(
       context,
@@ -248,7 +273,10 @@ class _ComponentDialogState extends State<_ComponentDialog> {
             TextField(
               key: const ValueKey('component-name'),
               controller: _name,
-              decoration: InputDecoration(labelText: 'Name', errorText: _error),
+              decoration: InputDecoration(
+                labelText: 'Name',
+                errorText: _nameError,
+              ),
               enabled: widget.current?.system != true,
             ),
             const SizedBox(height: AppSpacing.md),
@@ -284,7 +312,11 @@ class _ComponentDialogState extends State<_ComponentDialog> {
               DropdownButtonFormField<String>(
                 value: _basis,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Percentage of'),
+                key: const ValueKey('component-basis'),
+                decoration: InputDecoration(
+                  labelText: 'Percentage of',
+                  errorText: _basisError,
+                ),
                 items: [
                   for (final b in _bases)
                     DropdownMenuItem(value: b.id, child: Text(b.name)),
@@ -298,9 +330,15 @@ class _ComponentDialogState extends State<_ComponentDialog> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                decoration: const InputDecoration(
+                onChanged: (_) {
+                  if (_percentError != null) {
+                    setState(() => _percentError = null);
+                  }
+                },
+                decoration: InputDecoration(
                   labelText: 'Default percentage',
                   suffixText: '%',
+                  errorText: _percentError,
                 ),
               ),
             ],

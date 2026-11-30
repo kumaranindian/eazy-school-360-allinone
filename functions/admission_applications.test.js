@@ -554,3 +554,22 @@ test('personal data stays out of the application history comments of document ev
   const text = JSON.stringify(appHist(db, id));
   for (const secret of ['9876543210', 'm@example.com']) assert.ok(!text.includes(secret), secret);
 });
+
+test('ADM-01-OBS-02: an original verified in person counts towards the required documents', async () => {
+  const { db, storage, id } = await underReview();
+  const inPerson = (type, more = {}) => f.recordDocumentInPerson(C(db, storage), 'adminA', undefined, base(id, { documentType: type, ...more }));
+  assert.strictEqual((await inPerson('NOT_A_TYPE')).error, 'INVALID_ARGUMENT');
+  const r = await inPerson('BIRTH_CERTIFICATE', { note: 'Original seen at the desk' });
+  assert.ifError(r.error);
+  const d = db.store.get(`schools/sA/branches/b1/admissionDocuments/${r.result.id}`);
+  assert.deepStrictEqual([d.status, d.mode, d.verifiedBy, d.verificationNote, d.storagePath], ['VERIFIED', 'IN_PERSON', 'adminA', 'Original seen at the desk', null]);
+  assert.strictEqual((await inPerson('BIRTH_CERTIFICATE')).error, 'FAILED_PRECONDITION', 'one per type');
+  // Only the photo is still missing.
+  assert.match((await decide(db, storage, id, 'APPROVE')).reason, /Student photograph/);
+  assert.doesNotMatch((await decide(db, storage, id, 'APPROVE')).reason, /Birth certificate/);
+  await inPerson('STUDENT_PHOTO');
+  assert.strictEqual((await decide(db, storage, id, 'APPROVE', 'All in order')).result.status, 'APPROVED');
+  const events = appHist(db, id).map((h) => h.event);
+  assert.ok(events.includes('DOCUMENT_VERIFIED_IN_PERSON'));
+  assert.strictEqual(appHist(db, id).find((h) => h.event === 'DOCUMENT_VERIFIED_IN_PERSON').comment, 'Original seen at the desk');
+});

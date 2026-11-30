@@ -127,12 +127,16 @@ abstract interface class PayrollRepository {
     int? baseVersion,
   });
 
+  /// [selfReviewed] and [reason]: FEE-05-OBS-04, when the caller prepared
+  /// the run and the school allows self-approval.
   Future<void> approveRun(
     String schoolId,
     String branchId,
     String period, {
     required bool acknowledgeWarnings,
     int? baseVersion,
+    bool selfReviewed = false,
+    String? reason,
   });
 
   Future<void> payRun(

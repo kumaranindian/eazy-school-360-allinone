@@ -248,6 +248,8 @@ class FirebaseStudentAttendanceRepository
           'newRemarks': w.newRemarks,
           'reason': reason,
           'changedBy': actor,
+          'changedByName': ?r.actorName,
+          'changedByRole': ?r.actorRole,
           'changedAt': FieldValue.serverTimestamp(),
         },
         buildDay: (revision, status, tally) => AttendanceDay(

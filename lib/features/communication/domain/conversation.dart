@@ -194,6 +194,10 @@ class MessageContact {
   final List<String> scopes;
   final Map<String, String> subjectNames;
 
+  /// PAR-01-TC-22: the teacher's own choice ('ON' / 'OFF'); null = the
+  /// school's default (class teachers accept parent messages).
+  final String? choice;
+
   const MessageContact({
     required this.staffId,
     required this.userId,
@@ -202,6 +206,7 @@ class MessageContact {
     this.sectionKeys = const [],
     this.scopes = const [],
     this.subjectNames = const {},
+    this.choice,
   });
 
   static String sectionKey(String year, String classId, String sectionId) =>
@@ -233,6 +238,7 @@ class MessageContact {
           for (final e in (d['subjectNames'] as Map? ?? {}).entries)
             e.key as String: e.value as String,
         },
+        choice: d['choice'] as String?,
       );
 
   Map<String, dynamic> toMap({
@@ -248,6 +254,7 @@ class MessageContact {
     'sectionKeys': sectionKeys,
     'scopes': scopes,
     'subjectNames': subjectNames,
+    'choice': choice,
     FirestoreFields.updatedAt: FieldValue.serverTimestamp(),
   };
 }

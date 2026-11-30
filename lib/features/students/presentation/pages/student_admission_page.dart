@@ -1,3 +1,4 @@
+import '../../../../core/tenant/school_country.dart';
 import '../../../../core/regional/school_time.dart';
 import 'package:flutter/material.dart';
 import '../../../../shared/branding/acting_branch_banner.dart';
@@ -15,7 +16,9 @@ import '../../../../core/validators/validators.dart';
 import '../../../../shared/error/empty_view.dart';
 import '../../../../shared/forms/submit_lock.dart';
 import '../../../../shared/loading/async_value_widget.dart';
+import '../../../academic_setup/domain/age_band_rules.dart';
 import '../../../academic_setup/presentation/providers/academic_structure_providers.dart';
+import '../../../academic_setup/presentation/widgets/age_override_dialog.dart';
 import '../../domain/blood_group.dart';
 import '../../domain/gender.dart';
 import '../../domain/parent.dart';
@@ -91,6 +94,10 @@ class _StudentAdmissionPageState extends ConsumerState<StudentAdmissionPage> {
   String? _yearName;
   String? _className;
   String? _sectionName;
+
+  /// STU-01-DEF-03: the age is outside the class range; the admin's reason.
+  String? _ageWarning;
+  String? _ageOverrideReason;
 
   bool _saving = false;
 
@@ -252,11 +259,85 @@ class _StudentAdmissionPageState extends ConsumerState<StudentAdmissionPage> {
       );
       return;
     }
+    if (_step == 2 && !await _ageAccepted(schoolId, branchId)) return;
+    if (!mounted) return;
     if (_step == 3) {
       await _save(schoolId, branchId, currentUserId);
       return;
     }
     setState(() => _step += 1);
+  }
+
+  /// STU-01-DEF-03: the class age range on the school's cut-off date.
+  AgeCheck _ageCheck(String schoolId, String branchId) {
+    final dob = _dateOfBirth;
+    if (dob == null) return AgeCheck.ok;
+    final yearId = _academicYearId;
+    final years =
+        ref
+            .read(
+              academicYearsProvider((schoolId: schoolId, branchId: branchId)),
+            )
+            .value ??
+        const [];
+    final year = years.where((y) => y.academicYearId == yearId).firstOrNull;
+    final classes = yearId == null
+        ? const []
+        : ref
+                  .read(
+                    classesProvider((
+                      schoolId: schoolId,
+                      branchId: branchId,
+                      academicYearId: yearId,
+                    )),
+                  )
+                  .value ??
+              const [];
+    final cls = classes.where((c) => c.classId == _classId).firstOrNull;
+    final school = ref.read(tenantContextProvider).value?.school;
+    return AgeBandRules.check(
+      dateOfBirth: dob,
+      today: SchoolTime.wallNow(),
+      band: cls?.ageBand,
+      cutoffDate: year == null
+          ? null
+          : AgeBandRules.cutoff(
+              year.startDate.year,
+              month: school?.ageCutoffMonth,
+              day: school?.ageCutoffDay,
+            ),
+      className: cls?.name,
+      studentName: _name.first,
+      format: formatDisplayDate,
+    );
+  }
+
+  /// Outside the range: the admin gives a reason (or goes back).
+  Future<bool> _ageAccepted(String schoolId, String branchId) async {
+    final check = _ageCheck(schoolId, branchId);
+    if (check.hard != null) {
+      context.showSnackBar(check.hard!, isError: true);
+      setState(() => _step = 0);
+      return false;
+    }
+    if (check.warning == null) {
+      setState(() {
+        _ageWarning = null;
+        _ageOverrideReason = null;
+      });
+      return true;
+    }
+    final reason = await showAgeOverrideDialog(
+      context,
+      warning: check.warning!,
+      initialReason: _ageWarning == check.warning ? _ageOverrideReason : null,
+    );
+    if (reason == null || !mounted) return false;
+    setState(() {
+      _ageWarning = check.warning;
+      _ageOverrideReason = reason;
+    });
+    return true;
   }
 
   /// STU-01-OBS-01: a student with the same name and date of birth is
@@ -364,6 +445,7 @@ class _StudentAdmissionPageState extends ConsumerState<StudentAdmissionPage> {
               rollNumber: _rollNumber.text.trim().isEmpty
                   ? null
                   : _rollNumber.text.trim(),
+              ageOverrideReason: _ageOverrideReason,
               createdBy: currentUserId,
             );
         if (newStudentId == null) {
@@ -618,8 +700,14 @@ class _StudentAdmissionPageState extends ConsumerState<StudentAdmissionPage> {
                   hintText: 'Select date',
                   prefixIcon: Icon(Icons.calendar_today_outlined),
                 ),
-                validator: (_) =>
-                    _dateOfBirth == null ? 'Select the date of birth' : null,
+                validator: (_) => _dateOfBirth == null
+                    ? 'Select the date of birth'
+                    // STU-01-DEF-03: never in the future, at least 2 years.
+                    : AgeBandRules.check(
+                        dateOfBirth: _dateOfBirth!,
+                        today: SchoolTime.wallNow(),
+                        format: formatDisplayDate,
+                      ).hard,
               ),
             ),
           ),
@@ -675,7 +763,8 @@ class _StudentAdmissionPageState extends ConsumerState<StudentAdmissionPage> {
               hintText: 'Phone (optional)',
               prefixIcon: Icon(Icons.phone_outlined),
             ),
-            validator: Validators.phone,
+            validator: (v) =>
+                Validators.phone(v, countryCode: schoolCountryCode(ref)),
           ),
           sp,
           TextFormField(
@@ -973,7 +1062,11 @@ class _StudentAdmissionPageState extends ConsumerState<StudentAdmissionPage> {
                   controller: _newParentPhone,
                   decoration: const InputDecoration(labelText: 'Phone'),
                   keyboardType: TextInputType.phone,
-                  validator: (v) => Validators.phone(v, required: true),
+                  validator: (v) => Validators.phone(
+                    v,
+                    required: true,
+                    countryCode: schoolCountryCode(ref),
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 TextFormField(
@@ -1187,6 +1280,11 @@ class _StudentAdmissionPageState extends ConsumerState<StudentAdmissionPage> {
         Text(
           'Roll number: ${_rollNumber.text.trim().isEmpty ? 'Not set' : _rollNumber.text.trim()}',
         ),
+        if (_ageWarning != null)
+          Text(
+            'Age: outside the class range (reason: ${_ageOverrideReason ?? '—'})',
+            key: const ValueKey('review-age-override'),
+          ),
         Text(
           'Parent/guardian: ${_parentMode == _ParentMode.skip
               ? 'To be added later'

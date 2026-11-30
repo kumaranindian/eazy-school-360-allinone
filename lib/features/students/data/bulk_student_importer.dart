@@ -1,6 +1,7 @@
 import '../../../core/constants/activation_status.dart';
 import '../../../core/errors/error_mapper.dart';
 import '../../../core/logging/app_logger.dart';
+import '../../academic_setup/domain/age_band_rules.dart';
 import '../domain/admission_number_format.dart';
 import '../domain/bulk_student_import.dart';
 import '../../users/domain/email_lookup.dart';
@@ -101,6 +102,11 @@ class BulkStudentImporter {
     required String createdBy,
     required List<BulkStudentRow> rows,
     void Function(int done, int total)? onProgress,
+
+    /// STU-01-DEF-03: the class age range of a row. A refused age fails the
+    /// row; outside the range the row is imported with the reason
+    /// "Bulk import: ..." (the admin confirmed the file).
+    AgeCheck Function(BulkStudentData data)? ageCheck,
   }) async {
     final results = <BulkImportRowResult>[];
     // parent key (phone digits) -> parentId, so siblings share one record.
@@ -132,6 +138,14 @@ class BulkStudentImporter {
       final row = todo[i];
       final d = row.data!;
       String? studentId;
+      final age = ageCheck?.call(d) ?? AgeCheck.ok;
+      if (age.hard != null) {
+        results.add(
+          BulkImportRowResult(row, BulkImportStatus.failed, age.hard),
+        );
+        onProgress?.call(i + 1, todo.length);
+        continue;
+      }
       try {
         Future<String> admit(String number) => _students.admitStudent(
           student: Student(
@@ -157,6 +171,9 @@ class BulkStudentImporter {
           classId: d.classId,
           sectionId: d.sectionId,
           rollNumber: d.rollNumber,
+          ageOverrideReason: age.warning == null
+              ? null
+              : 'Bulk import: age ${age.age} is outside ${age.band}.',
           createdBy: createdBy,
         );
         for (var attempt = 0; studentId == null; attempt++) {

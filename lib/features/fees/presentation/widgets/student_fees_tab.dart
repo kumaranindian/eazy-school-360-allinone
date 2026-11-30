@@ -307,7 +307,7 @@ class _InvoiceCard extends StatelessWidget {
                   figure('Payable', i.payableMinor),
                   if (i.waivedMinor > 0) figure('Waived', i.waivedMinor),
                   figure('Paid', i.paidMinor),
-                  figure('Balance', i.balanceMinor, strong: true),
+                  figure('Balance', i.dueMinor, strong: true),
                 ],
               ),
             ],

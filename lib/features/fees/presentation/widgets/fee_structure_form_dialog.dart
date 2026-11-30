@@ -11,6 +11,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../academic_setup/presentation/providers/academic_structure_providers.dart';
 import '../../domain/fee_dates.dart';
 import '../../domain/fee_enums.dart';
+import '../../domain/fee_extras.dart';
 import '../../domain/fee_structure.dart';
 import '../../domain/money.dart';
 import '../providers/fee_providers.dart';
@@ -88,6 +89,28 @@ class _FeeStructureFormDialogState
   late String? _sectionId = widget.existing?.sectionId;
   late bool _optional = widget.existing?.isOptional ?? false;
   late bool _active = widget.existing?.isActive ?? true;
+  // FEE-01-OBS-01: late fee.
+  late bool _lateOn = widget.existing?.lateFee != null;
+  late String _lateKind = widget.existing?.lateFee?.kind ?? 'FLAT';
+  late final _lateAmount = TextEditingController(
+    text: widget.existing?.lateFee == null
+        ? ''
+        : Money.plain(
+            widget.existing!.lateFee!.amountMinor,
+            currency: widget.fee.currency,
+          ),
+  );
+  late final _lateGrace = TextEditingController(
+    text: '${widget.existing?.lateFee?.graceDays ?? 0}',
+  );
+  late final _lateMax = TextEditingController(
+    text: widget.existing?.lateFee?.maxMinor == null
+        ? ''
+        : Money.plain(
+            widget.existing!.lateFee!.maxMinor!,
+            currency: widget.fee.currency,
+          ),
+  );
   late String? _from = widget.existing?.effectiveFromKey;
   late String? _to = widget.existing?.effectiveToKey;
   bool _busy = false;
@@ -112,6 +135,16 @@ class _FeeStructureFormDialogState
       );
     }
   }
+
+  int? _minor(TextEditingController c) =>
+      Money.parseMinor(c.text, currency: widget.fee.currency);
+
+  LateFeeRule _lateRule() => LateFeeRule(
+    kind: _lateKind,
+    amountMinor: _minor(_lateAmount) ?? 0,
+    graceDays: int.tryParse(_lateGrace.text.trim()) ?? 0,
+    maxMinor: _lateMax.text.trim().isEmpty ? null : _minor(_lateMax),
+  );
 
   Future<void> _submit() async {
     if (_busy || !(_formKey.currentState?.validate() ?? false)) return;
@@ -143,6 +176,7 @@ class _FeeStructureFormDialogState
       paymentInstructions: _instructions.text.trim().isEmpty
           ? null
           : _instructions.text.trim(),
+      lateFee: _lateOn ? _lateRule() : null,
       status: _active ? ActivationStatus.active : ActivationStatus.inactive,
     );
     setState(() => _busy = true);
@@ -170,6 +204,9 @@ class _FeeStructureFormDialogState
       _dueDays,
       _description,
       _instructions,
+      _lateAmount,
+      _lateGrace,
+      _lateMax,
     ]) {
       c.dispose();
     }
@@ -458,6 +495,89 @@ class _FeeStructureFormDialogState
                 : null;
           },
         ),
+        SwitchListTile(
+          key: const ValueKey('late-fee-on'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Late fee'),
+          subtitle: const Text(
+            'Added as a separate line once the invoice is overdue; it can be '
+            'waived like any other amount.',
+          ),
+          value: _lateOn,
+          onChanged: _busy ? null : (v) => setState(() => _lateOn = v),
+        ),
+        if (_lateOn) ...[
+          DropdownButtonFormField<String>(
+            key: const ValueKey('late-fee-kind'),
+            value: _lateKind,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Charged'),
+            items: const [
+              DropdownMenuItem(value: 'FLAT', child: Text('Once (flat)')),
+              DropdownMenuItem(value: 'PER_DAY', child: Text('Per day late')),
+            ],
+            onChanged: _busy
+                ? null
+                : (v) => setState(() => _lateKind = v ?? _lateKind),
+          ),
+          TextFormField(
+            key: const ValueKey('late-fee-amount'),
+            controller: _lateAmount,
+            enabled: !_busy,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: _lateKind == 'FLAT'
+                  ? 'Late fee (${widget.fee.currency})'
+                  : 'Late fee per day (${widget.fee.currency})',
+            ),
+            validator: (_) {
+              final p = LateFeeRule.problem(
+                kind: _lateKind,
+                amountMinor: _minor(_lateAmount),
+                graceDays: 0,
+              );
+              return p;
+            },
+          ),
+          TextFormField(
+            key: const ValueKey('late-fee-grace'),
+            controller: _lateGrace,
+            enabled: !_busy,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Grace period (days after the due date)',
+            ),
+            validator: (v) {
+              final n = int.tryParse((v ?? '').trim());
+              return n == null || n < 0 || n > 365
+                  ? 'Grace period: 0 to 365 days.'
+                  : null;
+            },
+          ),
+          TextFormField(
+            key: const ValueKey('late-fee-max'),
+            controller: _lateMax,
+            enabled: !_busy,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: 'Maximum late fee (optional, ${widget.fee.currency})',
+            ),
+            validator: (v) {
+              if ((v ?? '').trim().isEmpty) return null;
+              final max = _minor(_lateMax);
+              if (max == null) {
+                return Money.invalidAmountMessage(widget.fee.currency);
+              }
+              // Amount problems show under the amount field, not here.
+              return LateFeeRule.problem(
+                kind: _lateKind,
+                amountMinor: _minor(_lateAmount) ?? 1,
+                graceDays: 0,
+                maxMinor: max,
+              );
+            },
+          ),
+        ],
       ],
     );
 

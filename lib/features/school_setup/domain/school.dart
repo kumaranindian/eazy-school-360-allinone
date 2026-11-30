@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/features/feature_catalogue.dart';
+import '../../../core/regional/country.dart';
 import '../../../core/regional/regional_settings.dart';
 import 'school_status.dart';
 
@@ -24,6 +25,15 @@ class School {
   final String? state;
   final String? country;
   final String? postalCode;
+
+  /// The admission age cut-off (STU-01-DEF-03); null = 31 March. Ages are
+  /// counted on this day of the academic year's start year.
+  final int? ageCutoffMonth;
+  final int? ageCutoffDay;
+
+  /// PAR-01-TC-22: class teachers accept parent messages unless they opt out
+  /// (default on).
+  final bool parentsMessageClassTeachers;
 
   /// The branch shown by default where a single branch must be assumed
   /// (e.g. a future single-branch report). Null until an admin picks one;
@@ -65,6 +75,9 @@ class School {
     this.state,
     this.country,
     this.postalCode,
+    this.ageCutoffMonth,
+    this.ageCutoffDay,
+    this.parentsMessageClassTeachers = true,
     this.defaultBranchId,
     required this.status,
     this.regional = RegionalSettings.legacy,
@@ -92,6 +105,9 @@ class School {
     String? state,
     String? country,
     String? postalCode,
+    int? ageCutoffMonth,
+    int? ageCutoffDay,
+    bool? parentsMessageClassTeachers,
     String? defaultBranchId,
     RegionalSettings? regional,
   }) {
@@ -111,6 +127,10 @@ class School {
       state: state ?? this.state,
       country: country ?? this.country,
       postalCode: postalCode ?? this.postalCode,
+      ageCutoffMonth: ageCutoffMonth ?? this.ageCutoffMonth,
+      ageCutoffDay: ageCutoffDay ?? this.ageCutoffDay,
+      parentsMessageClassTeachers:
+          parentsMessageClassTeachers ?? this.parentsMessageClassTeachers,
       defaultBranchId: defaultBranchId ?? this.defaultBranchId,
       status: status,
       regional: regional ?? this.regional,
@@ -141,6 +161,9 @@ class School {
       state: data['state'] as String?,
       country: data['country'] as String?,
       postalCode: data['postalCode'] as String?,
+      ageCutoffMonth: (data['ageCutoffMonth'] as num?)?.toInt(),
+      ageCutoffDay: (data['ageCutoffDay'] as num?)?.toInt(),
+      parentsMessageClassTeachers: data['parentsMessageClassTeachers'] != false,
       defaultBranchId: data['defaultBranchId'] as String?,
       status: SchoolStatus.fromWireValue(
         data[FirestoreFields.status] as String,
@@ -194,10 +217,35 @@ class School {
   Map<String, dynamic> toFirestoreRegionalUpdate({required String updatedBy}) {
     return {
       ...regional.toMap(),
+      // The profile shows this one value (SET-01-OBS-05).
+      'country': Countries.byCode(regional.countryCode)?.name,
       FirestoreFields.updatedAt: FieldValue.serverTimestamp(),
       FirestoreFields.updatedBy: updatedBy,
     };
   }
+
+  /// The profile as the `saveSchoolProfile` callable takes it (the server
+  /// checks and normalises the phones, PIN and website). The country is not
+  /// part of it: it follows Regional settings (SET-01-OBS-05).
+  Map<String, dynamic> toProfileCallable() => {
+    'name': name,
+    'shortName': shortName,
+    'code': code,
+    'email': email,
+    'phone': phone,
+    'alternatePhone': alternatePhone,
+    'website': website,
+    'addressLine1': addressLine1,
+    'addressLine2': addressLine2,
+    'city': city,
+    'state': state,
+    'postalCode': postalCode,
+    'parentsMessageClassTeachers': parentsMessageClassTeachers,
+    if (ageCutoffMonth != null && ageCutoffDay != null) ...{
+      'ageCutoffMonth': ageCutoffMonth,
+      'ageCutoffDay': ageCutoffDay,
+    },
+  };
 
   Map<String, dynamic> _profileFields() {
     return {

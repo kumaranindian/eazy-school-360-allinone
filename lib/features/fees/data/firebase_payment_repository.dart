@@ -1,4 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+
+import '../../../core/config/functions_region.dart';
+import '../../../core/errors/setup_callable.dart';
+import '../domain/fee_extras.dart';
 
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/errors/app_failure.dart';
@@ -27,6 +32,72 @@ import 'fee_firestore.dart';
 /// the collect permission recording a payment that never happened; that is an
 /// audit matter (every payment names its collector and reversal is recorded).
 class FirebasePaymentRepository implements PaymentRepository {
+  FirebaseFunctions? _functionsOverride;
+  FirebaseFunctions get _functions => _functionsOverride ?? appFunctions();
+
+  /// Tests pass their own Functions instance.
+  set functions(FirebaseFunctions f) => _functionsOverride = f;
+
+  @override
+  Future<ReferenceUse?> findReferenceUse({
+    required String schoolId,
+    required String methodWire,
+    required String referenceNo,
+  }) async {
+    final ref = referenceNo.trim();
+    if (ref.isEmpty || !PaymentReference.isChecked(methodWire)) return null;
+    try {
+      final held =
+          (await _firestore
+                  .collection(FirestoreFields.schoolsCollection)
+                  .doc(schoolId)
+                  .collection('paymentRefs')
+                  .doc(PaymentReference.key(methodWire, ref))
+                  .get())
+              .data();
+      if (held == null) return null;
+      final p =
+          (await _firestore
+                  .collection(FirestoreFields.schoolsCollection)
+                  .doc(schoolId)
+                  .collection(FirestoreFields.branchesCollection)
+                  .doc(held['branchId'] as String)
+                  .collection(FirestoreFields.paymentsCollection)
+                  .doc(held['paymentId'] as String)
+                  .get())
+              .data();
+      if (p == null ||
+          p[FirestoreFields.status] != PaymentStatus.active.wireValue) {
+        return null;
+      }
+      return ReferenceUse(
+        receiptNumber: p['receiptNumber'] as String? ?? '',
+        amountMinor: (p['amountMinor'] as num?)?.toInt() ?? 0,
+        paymentDateKey: p['paymentDateKey'] as String? ?? '',
+      );
+    } catch (_) {
+      return null; // the transaction and the rules still check it
+    }
+  }
+
+  @override
+  Future<void> setChequeStatus({
+    required Payment payment,
+    required bool cleared,
+    String? note,
+    int bounceChargeMinor = 0,
+  }) async {
+    await callSetup(_functions, 'setChequeStatus', {
+      'schoolId': payment.schoolId,
+      'branchId': payment.branchId,
+      'paymentId': payment.paymentId,
+      'status': cleared ? 'CLEARED' : 'BOUNCED',
+      'note': ?note,
+      'bounceChargeMinor': bounceChargeMinor,
+      'todayKey': FeeDates.todayKey(),
+    });
+  }
+
   final FirebaseFirestore _firestore;
 
   FirebasePaymentRepository(this._firestore);
@@ -92,6 +163,53 @@ class FirebasePaymentRepository implements PaymentRepository {
           seq,
         );
 
+        // FEE-01-DEF-04: the reference is the school's; a second active use
+        // needs a note (the rules check the same).
+        final ref = (r.referenceNo ?? '').trim();
+        DocumentReference<Map<String, dynamic>>? refDoc;
+        if (ref.isNotEmpty && PaymentReference.isChecked(r.method.wireValue)) {
+          final candidate = _firestore
+              .collection(FirestoreFields.schoolsCollection)
+              .doc(r.schoolId)
+              .collection('paymentRefs')
+              .doc(PaymentReference.key(r.method.wireValue, ref));
+          final held = (await transaction.get(candidate)).data();
+          var heldByActive = false;
+          if (held != null && held['paymentId'] != r.paymentId) {
+            final holder = await transaction.get(
+              _firestore
+                  .collection(FirestoreFields.schoolsCollection)
+                  .doc(r.schoolId)
+                  .collection(FirestoreFields.branchesCollection)
+                  .doc(held['branchId'] as String? ?? r.branchId)
+                  .collection(FirestoreFields.paymentsCollection)
+                  .doc(held['paymentId'] as String),
+            );
+            heldByActive =
+                holder.data()?[FirestoreFields.status] ==
+                PaymentStatus.active.wireValue;
+          }
+          if (heldByActive) {
+            if ((r.referenceNote ?? '').trim().length < 3) {
+              throw const ValidationFailure(
+                'This reference is already on another payment. Add a note to '
+                'record it anyway.',
+                keys: ['DUPLICATE_REFERENCE'],
+              );
+            }
+          } else {
+            refDoc = candidate;
+          }
+        }
+
+        // FEE-01-OBS-03: which fee heads this payment covers.
+        final covers = ReceiptCoverage.allocate(
+          invoice.lines,
+          alreadySettledMinor: invoice.paidMinor + invoice.waivedMinor,
+          amountMinor: r.amountMinor,
+        );
+        final isCheque = r.method == PaymentMethod.cheque;
+
         final paid = invoice.paidMinor + r.amountMinor;
         final balanceAfter = InvoiceMath.balance(
           payable: invoice.payableMinor,
@@ -128,10 +246,33 @@ class FirebasePaymentRepository implements PaymentRepository {
           'balanceAfterMinor': balanceAfter,
           'collectedBy': r.collectorId,
           'collectorName': r.collectorName,
+          'collectorRole': ?r.collectorRole,
+          'referenceKey': ref.isEmpty
+              ? null
+              : PaymentReference.key(r.method.wireValue, ref),
+          'referenceNote': (r.referenceNote ?? '').trim().isEmpty
+              ? null
+              : r.referenceNote!.trim(),
+          if (isCheque) ...{
+            'bankName': (r.bankName ?? '').trim().isEmpty
+                ? null
+                : r.bankName!.trim(),
+            'chequeDateKey': r.chequeDateKey,
+            'chequeStatus': 'RECEIVED',
+          },
           FirestoreFields.status: PaymentStatus.active.wireValue,
           FirestoreFields.createdAt: FieldValue.serverTimestamp(),
           FirestoreFields.createdBy: r.collectorId,
         });
+        if (refDoc != null) {
+          transaction.set(refDoc, {
+            FirestoreFields.schoolId: r.schoolId,
+            FirestoreFields.branchId: r.branchId,
+            'paymentId': r.paymentId,
+            FirestoreFields.createdAt: FieldValue.serverTimestamp(),
+            FirestoreFields.createdBy: r.collectorId,
+          });
+        }
         transaction.set(paths.receipts.doc(r.paymentId), {
           FirestoreFields.schoolId: r.schoolId,
           FirestoreFields.branchId: r.branchId,
@@ -161,6 +302,14 @@ class FirebasePaymentRepository implements PaymentRepository {
           'paymentDateKey': r.paymentDateKey,
           'balanceAfterMinor': balanceAfter,
           'collectorName': r.collectorName,
+          'collectorRole': ?r.collectorRole,
+          'covers': [for (final c in covers) c.toMap()],
+          if (isCheque) ...{
+            'bankName': (r.bankName ?? '').trim().isEmpty
+                ? null
+                : r.bankName!.trim(),
+            'chequeDateKey': r.chequeDateKey,
+          },
           'currency': invoice.currency,
           FirestoreFields.status: PaymentStatus.active.wireValue,
           FirestoreFields.createdAt: FieldValue.serverTimestamp(),

@@ -55,7 +55,11 @@ final class PartialSaveFailure extends AppFailure {
 
 /// Input failed validation before it was ever sent to a backend.
 final class ValidationFailure extends AppFailure {
-  const ValidationFailure(super.message);
+  /// What the server named: the form fields at fault (`phone`, `postalCode`,
+  /// ...) or a condition code (`LAST_ACTIVE_BRANCH`, `CURRENT_YEAR_EXISTS`),
+  /// so a form can put the message under the right field.
+  final List<String> keys;
+  const ValidationFailure(super.message, {this.keys = const []});
 }
 
 /// The app build or backend project is misconfigured (Firebase not

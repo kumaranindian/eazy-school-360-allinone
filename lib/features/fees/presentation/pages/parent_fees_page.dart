@@ -435,7 +435,9 @@ class _ChildState extends ConsumerState<_Child> {
                                   '${i.invoiceNumber} · ${i.periodLabel}',
                                 ),
                                 subtitle: Text(
-                                  'Due ${FeeDates.display(i.dueDateKey)} · Balance ${Money.format(i.balanceMinor, currency: i.currency)} of ${Money.format(i.payableMinor, currency: i.currency)}',
+                                  i.isVoid
+                                      ? 'Not payable (void)'
+                                      : 'Due ${FeeDates.display(i.dueDateKey)} · Balance ${i.balanceDisplay} of ${Money.format(i.payableMinor, currency: i.currency)}',
                                 ),
                                 trailing: InvoiceStatusChip(
                                   invoice: i,

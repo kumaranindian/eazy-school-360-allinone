@@ -91,6 +91,10 @@ class PayLineResult {
 /// The full explanation of one person's month.
 class PayCalculation {
   final int workingDays;
+
+  /// The days pay is counted over: the calendar days of the month (holidays
+  /// and weekly offs are paid), or the school days for older payslips.
+  final int totalDays;
   final double paidDays;
   final double unpaidDays;
   final int grossMinor;
@@ -101,11 +105,12 @@ class PayCalculation {
   final List<PayLineResult> lines;
 
   /// present, late, halfDay, absent, unmarked, paidLeave, unpaidLeave,
-  /// notEmployed.
+  /// notEmployed, holiday, weeklyOff.
   final Map<String, num> days;
 
   const PayCalculation({
     required this.workingDays,
+    int? totalDays,
     required this.paidDays,
     required this.unpaidDays,
     required this.grossMinor,
@@ -115,10 +120,11 @@ class PayCalculation {
     required this.warnings,
     required this.lines,
     required this.days,
-  });
+  }) : totalDays = totalDays ?? workingDays;
 
   factory PayCalculation.fromMap(Map<String, dynamic> m) => PayCalculation(
     workingDays: (m['workingDays'] as num?)?.toInt() ?? 0,
+    totalDays: totalDaysFrom(m),
     paidDays: (m['paidDays'] as num?)?.toDouble() ?? 0,
     unpaidDays: (m['unpaidDays'] as num?)?.toDouble() ?? 0,
     grossMinor: (m['grossMinor'] as num?)?.toInt() ?? 0,
@@ -146,6 +152,7 @@ class PayPreviewRow {
   final StaffPay staff;
   final bool hasStructure;
   final int workingDays;
+  final int totalDays;
   final double paidDays;
   final double unpaidDays;
   final int netMinor;
@@ -156,18 +163,20 @@ class PayPreviewRow {
     required this.staff,
     required this.hasStructure,
     this.workingDays = 0,
+    int? totalDays,
     this.paidDays = 0,
     this.unpaidDays = 0,
     this.netMinor = 0,
     this.unrecoveredDeductionMinor = 0,
     this.warningCount = 0,
-  });
+  }) : totalDays = totalDays ?? workingDays;
 }
 
 class PayPreviewBranch {
   final String period;
   final String currency;
   final int workingDays;
+  final int totalDays;
   final UnmarkedDays unmarkedDays;
   final List<PayPreviewRow> rows;
 
@@ -175,9 +184,10 @@ class PayPreviewBranch {
     required this.period,
     required this.currency,
     required this.workingDays,
+    int? totalDays,
     required this.unmarkedDays,
     required this.rows,
-  });
+  }) : totalDays = totalDays ?? workingDays;
 }
 
 class PayPreviewStaff {
@@ -237,3 +247,19 @@ List<String> recentPeriods(int year, int month, {int count = 12}) {
 /// A number of days as text: 21 -> "21", 20.5 -> "20.5".
 String daysText(num d) =>
     d == d.roundToDouble() ? d.toInt().toString() : d.toString();
+
+/// How the month was prorated. Holidays and weekly offs are paid, so pay is
+/// counted over the calendar days of the month: "Paid 28 of 30 days".
+/// Payslips calculated before that were prorated over school days only
+/// (their `totalDays` equals `workingDays`): "Paid 20 of 21 school days".
+String paidDaysText(num paid, int totalDays, int workingDays) =>
+    totalDays > workingDays
+    ? 'Paid ${daysText(paid)} of $totalDays days'
+    : 'Paid ${daysText(paid)} of $workingDays school days';
+
+/// `totalDays` from a callable answer; older payslips do not have it and were
+/// prorated over their school days.
+int totalDaysFrom(Map<String, dynamic>? m) =>
+    (m?['totalDays'] as num?)?.toInt() ??
+    (m?['workingDays'] as num?)?.toInt() ??
+    0;

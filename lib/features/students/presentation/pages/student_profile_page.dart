@@ -103,17 +103,21 @@ class StudentProfilePage extends ConsumerWidget {
                               }
                             },
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.swap_horiz),
-                            tooltip: 'Transfer',
-                            onPressed: () => showAdaptiveAppDialog<bool>(
-                              context: context,
-                              builder: (context) => StudentTransferDialog(
-                                student: student,
-                                currentUserId: tenant.user.userId,
+                          // STU-01-DEF-06: only an active student is moved.
+                          if (student.status.canMove)
+                            IconButton(
+                              key: const ValueKey('student-transfer'),
+                              icon: const Icon(Icons.swap_horiz),
+                              tooltip: 'Transfer or promote',
+                              onPressed: () => showAdaptiveAppDialog<bool>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (context) => StudentTransferDialog(
+                                  student: student,
+                                  currentUserId: tenant.user.userId,
+                                ),
                               ),
                             ),
-                          ),
                           if (tenant.user.homeRole == UserRole.schoolAdmin &&
                               student.status == StudentStatus.active)
                             IconButton(
@@ -137,10 +141,18 @@ class StudentProfilePage extends ConsumerWidget {
                               },
                             ),
                           IconButton(
-                            icon: const Icon(Icons.flag_outlined),
-                            tooltip: 'Change status',
+                            key: const ValueKey('student-status'),
+                            icon: Icon(
+                              student.status.isLeaving
+                                  ? Icons.person_add_alt_1_outlined
+                                  : Icons.flag_outlined,
+                            ),
+                            tooltip: student.status.isLeaving
+                                ? 'Re-admit'
+                                : 'Change status',
                             onPressed: () => showAdaptiveAppDialog<bool>(
                               context: context,
+                              barrierDismissible: false,
                               builder: (context) => StudentStatusDialog(
                                 student: student,
                                 currentUserId: tenant.user.userId,

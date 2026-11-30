@@ -178,6 +178,22 @@ class _ReceiptBodyState extends ConsumerState<ReceiptBody> {
                             _row('Method', receipt.methodDisplay),
                             if ((receipt.referenceNo ?? '').isNotEmpty)
                               _row('Reference', receipt.referenceNo!),
+                            if ((receipt.bankName ?? '').isNotEmpty)
+                              _row('Bank', receipt.bankName!),
+                            if ((receipt.chequeDateKey ?? '').isNotEmpty)
+                              _row(
+                                'Cheque date',
+                                FeeDates.display(receipt.chequeDateKey!),
+                              ),
+                            // FEE-01-OBS-03: what this payment covers.
+                            for (final c in receipt.covers)
+                              _row(
+                                'For: ${c.name}',
+                                Money.format(
+                                  c.amountMinor,
+                                  currency: receipt.currency,
+                                ),
+                              ),
                             const Divider(),
                             _row(
                               'Amount received',
@@ -187,6 +203,16 @@ class _ReceiptBodyState extends ConsumerState<ReceiptBody> {
                               ),
                               bold: true,
                             ),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                receipt.amountInWords,
+                                key: const ValueKey('receipt-amount-words'),
+                                style: context.textStyles.bodySmall?.copyWith(
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            ),
                             _row(
                               'Balance after payment',
                               Money.format(
@@ -195,7 +221,7 @@ class _ReceiptBodyState extends ConsumerState<ReceiptBody> {
                               ),
                             ),
                             const Divider(),
-                            _row('Collected by', receipt.collectorName),
+                            _row('Collected by', receipt.collectorLabel),
                           ],
                         ),
                       ),

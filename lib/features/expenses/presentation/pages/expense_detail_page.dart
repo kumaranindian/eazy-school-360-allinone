@@ -41,37 +41,43 @@ class ExpenseDetailPage extends ConsumerWidget {
             branchId: branchId,
             expenseId: expenseId,
           );
-          final a = ref.watch(expenseProvider(key));
-          return a.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) => ErrorView(
-              message: userMessageFor(e),
-              onRetry: () => ref.invalidate(expenseProvider(key)),
-            ),
-            data: (e) {
-              final isAdmin =
-                  tenant.role == UserRole.schoolAdmin ||
-                  tenant.role == UserRole.branchAdmin;
-              final canEdit =
-                  tenant.can(Permission.createExpenses) &&
-                  e.canEdit(uid: tenant.user.userId, isAdmin: isAdmin);
-              final settings =
-                  ref
-                      .watch(expenseSettingsProvider(schoolId))
-                      .value
-                      ?.settings ??
-                  const ExpenseSettings();
-              return _Body(
-                expense: e,
-                canEdit: canEdit,
-                actions: ExpenseActions.available(
-                  e,
-                  role: tenant.role,
-                  uid: tenant.user.userId,
-                  settings: settings,
+          // FEE-04-DEF-01: watched in this Consumer's own build, so the
+          // refresh after Approve / Pay always reaches the page.
+          return Consumer(
+            builder: (context, ref, _) {
+              final a = ref.watch(expenseProvider(key));
+              return a.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (e, _) => ErrorView(
+                  message: userMessageFor(e),
+                  onRetry: () => ref.invalidate(expenseProvider(key)),
                 ),
-                schoolId: schoolId,
-                branchId: branchId,
+                data: (e) {
+                  final isAdmin =
+                      tenant.role == UserRole.schoolAdmin ||
+                      tenant.role == UserRole.branchAdmin;
+                  final canEdit =
+                      tenant.can(Permission.createExpenses) &&
+                      e.canEdit(uid: tenant.user.userId, isAdmin: isAdmin);
+                  final settings =
+                      ref
+                          .watch(expenseSettingsProvider(schoolId))
+                          .value
+                          ?.settings ??
+                      const ExpenseSettings();
+                  return _Body(
+                    expense: e,
+                    canEdit: canEdit,
+                    actions: ExpenseActions.available(
+                      e,
+                      role: tenant.role,
+                      uid: tenant.user.userId,
+                      settings: settings,
+                    ),
+                    schoolId: schoolId,
+                    branchId: branchId,
+                  );
+                },
               );
             },
           );
