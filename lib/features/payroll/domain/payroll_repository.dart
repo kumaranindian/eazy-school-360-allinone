@@ -159,8 +159,9 @@ abstract interface class PayrollRepository {
 
   // ---- a staff member's own payslips (phase P4) ----
 
-  /// The months the signed-in staff member has been paid, newest first.
-  Future<List<MyPayslipSummary>> myPayslips(String schoolId);
+  /// The months the signed-in staff member has been paid, newest first, and
+  /// whether their sign-in is linked to a staff record.
+  Future<MyPayslips> myPayslips(String schoolId);
 
   /// One of their own payslips (the server finds the staff record from the
   /// sign-in; no staff id is sent).

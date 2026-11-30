@@ -475,6 +475,17 @@ test('Linking an application account: same-school user ok, other-school user ref
   await assertSucceeds(updateDoc(staffRef(admin, 'staff-arun'), { userId: null, ...meta }));
 });
 
+test('"This is me": a school admin links their own account to a staff record and unlinks it; a teacher cannot', async () => {
+  await seedWorld();
+  const admin = asUser('stf-admin-a');
+  const meta = { updatedAt: serverTimestamp(), updatedBy: 'stf-admin-a' };
+  await assertSucceeds(updateDoc(staffRef(admin, 'staff-arun'), { userId: 'stf-admin-a', ...meta }));
+  await assertSucceeds(updateDoc(staffRef(admin, 'staff-arun'), { userId: null, ...meta }));
+  // a teacher cannot claim a record for themselves
+  const teacher = asUser('stf-teacher-other');
+  await assertFails(updateDoc(staffRef(teacher, 'staff-arun'), { userId: 'stf-teacher-other', updatedAt: serverTimestamp(), updatedBy: 'stf-teacher-other' }));
+});
+
 // ---------------------------------------------------------------------
 // Teacher assignments
 // ---------------------------------------------------------------------

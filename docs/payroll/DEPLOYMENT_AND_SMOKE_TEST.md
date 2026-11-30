@@ -15,6 +15,7 @@ Module switch: `payroll` needs `staff`; both are on by default for a school (a s
 5. Separation: as finance there is no Approve button. As the school admin who did NOT prepare it, Approve (tick the box if there are things to check). The preparing admin is refused unless "let one administrator prepare and approve" is on.
 6. Pay: as finance Mark as paid (mode, reference). The run shows "Recorded as expense EXP-...". Open the expense: Payroll badge, PAID, cannot be edited or cancelled; Expense reports count it under Salaries.
 7. Staff: sign in as the staff member with a login: a notice "Your payslip for <month> is available" (no amount), My payslips lists the month, the payslip shows the figures and the one-off item, Download PDF opens a one-page A4 on the letterhead.
+7a. School admin on the payroll: as the school admin, open your own staff record, choose "This is me — link my account" and confirm; My payslips now lists the paid months of that record. Before linking, My payslips says the account is not linked.
 8. Privacy: as a teacher WITHOUT a staff record and as a parent: no Payroll or My payslips entry; opening /payroll shows no access. Another school's admin cannot open the URL either.
 9. Register: Payroll > register: the month appears with its expense number; Download CSV opens in a spreadsheet (one row per person, a column per component, TOTAL row).
 10. Cancel: start a different month, cancel it with a reason; it can be started again.

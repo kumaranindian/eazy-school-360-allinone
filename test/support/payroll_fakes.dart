@@ -397,14 +397,15 @@ class FakePayrollRepository implements PayrollRepository {
 
   // ---- a staff member's own payslips (phase P4) ----
   final List<MyPayslipSummary> mine = [];
+  bool mineLinked = true;
   PayslipDocument? mineDoc;
   final List<String> mineCalls = [];
 
   @override
-  Future<List<MyPayslipSummary>> myPayslips(String schoolId) async {
+  Future<MyPayslips> myPayslips(String schoolId) async {
     _maybeFail();
     mineCalls.add('list');
-    return [...mine];
+    return MyPayslips(payslips: [...mine], linked: mineLinked);
   }
 
   @override

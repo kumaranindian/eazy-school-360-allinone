@@ -79,7 +79,13 @@ class _PersonPhotoPickerState extends State<PersonPhotoPicker> {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    // Wrap, not Row: on a narrow phone or with large text the buttons move
+    // under the photo instead of overflowing; it also works inside a
+    // horizontal scroll view (unbounded width), where Flexible cannot.
+    return Wrap(
+      spacing: 16,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         CircleAvatar(
           radius: 36,
@@ -95,7 +101,6 @@ class _PersonPhotoPickerState extends State<PersonPhotoPicker> {
                 )
               : null,
         ),
-        const SizedBox(width: 16),
         OutlinedButton.icon(
           onPressed: widget.isUploading ? null : _pickAndUpload,
           icon: widget.isUploading
@@ -109,13 +114,11 @@ class _PersonPhotoPickerState extends State<PersonPhotoPicker> {
             widget.photoUrl == null ? 'Upload photo' : 'Replace photo',
           ),
         ),
-        if (widget.photoUrl != null && widget.onRemove != null) ...[
-          const SizedBox(width: 8),
+        if (widget.photoUrl != null && widget.onRemove != null)
           TextButton(
             onPressed: widget.isUploading ? null : _remove,
             child: const Text('Remove'),
           ),
-        ],
       ],
     );
   }

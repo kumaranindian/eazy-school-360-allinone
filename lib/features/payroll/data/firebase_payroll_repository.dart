@@ -502,12 +502,9 @@ class FirebasePayrollRepository implements PayrollRepository {
   });
 
   @override
-  Future<List<MyPayslipSummary>> myPayslips(String schoolId) async {
+  Future<MyPayslips> myPayslips(String schoolId) async {
     final out = await _call('listMyPayslips', {'schoolId': schoolId});
-    return [
-      for (final p in (out['payslips'] as List? ?? const []))
-        MyPayslipSummary.fromMap(_map(p)),
-    ];
+    return MyPayslips.fromMap(out);
   }
 
   @override

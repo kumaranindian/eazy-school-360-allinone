@@ -144,6 +144,22 @@ class FakeStaffRepository implements StaffRepository {
   Stream<Staff?> watchStaff(String schoolId, String branchId, String staffId) =>
       Stream.value(staff.where((s) => s.staffId == staffId).firstOrNull);
 
+  /// Calls to [linkUserAccount], in order.
+  final List<({String staffId, String? userId, String updatedBy})> linkCalls =
+      [];
+
+  @override
+  Future<void> linkUserAccount({
+    required String schoolId,
+    required String branchId,
+    required String staffId,
+    required String? userId,
+    required String updatedBy,
+  }) async {
+    if (error != null) throw error!;
+    linkCalls.add((staffId: staffId, userId: userId, updatedBy: updatedBy));
+  }
+
   @override
   Stream<List<StaffDocument>> watchDocuments(
     String schoolId,

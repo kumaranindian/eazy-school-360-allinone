@@ -645,6 +645,117 @@ void main() {
     });
   });
 
+  group('link my own account (a school admin who is also on the staff)', () {
+    testWidgets('a school admin links an unlinked record to themselves', (
+      tester,
+    ) async {
+      final repo = FakeStaffRepository(
+        staff: [fakeStaff('s1', first: 'Kavya', last: 'Menon')],
+      );
+      final world = await _pump(
+        tester,
+        role: UserRole.schoolAdmin,
+        staffRepository: repo,
+      );
+      await world.go(tester, '/staff/s1');
+      final button = find.byKey(const ValueKey('staff-self-link'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Is this you?'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('staff-self-link-confirm')));
+      await tester.pumpAndSettle();
+      expect(repo.linkCalls, [(staffId: 's1', userId: _uid, updatedBy: _uid)]);
+      expect(
+        find.text('Linked. This staff record is now your own.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('cancelling the question changes nothing', (tester) async {
+      final repo = FakeStaffRepository(staff: [fakeStaff('s1')]);
+      final world = await _pump(
+        tester,
+        role: UserRole.schoolAdmin,
+        staffRepository: repo,
+      );
+      await world.go(tester, '/staff/s1');
+      final button = find.byKey(const ValueKey('staff-self-link'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(repo.linkCalls, isEmpty);
+    });
+
+    testWidgets('a branch admin is not offered "This is me"', (tester) async {
+      final world = await _pump(
+        tester,
+        role: UserRole.branchAdmin,
+        staffRepository: FakeStaffRepository(staff: [fakeStaff('s1')]),
+      );
+      await world.go(tester, '/staff/s1');
+      expect(find.byKey(const ValueKey('staff-self-link')), findsNothing);
+    });
+
+    testWidgets(
+      'a record that already has someone else\'s login is not offered',
+      (tester) async {
+        final world = await _pump(
+          tester,
+          role: UserRole.schoolAdmin,
+          staffRepository: FakeStaffRepository(
+            staff: [fakeStaff('s1', userId: 'someone-else')],
+          ),
+        );
+        await world.go(tester, '/staff/s1');
+        expect(find.byKey(const ValueKey('staff-self-link')), findsNothing);
+        expect(find.byKey(const ValueKey('staff-self-unlink')), findsNothing);
+        expect(find.byTooltip('Login access'), findsOneWidget);
+      },
+    );
+
+    testWidgets('your own record offers unlink and hides the login key', (
+      tester,
+    ) async {
+      final repo = FakeStaffRepository(staff: [fakeStaff('s1', userId: _uid)]);
+      final world = await _pump(
+        tester,
+        role: UserRole.schoolAdmin,
+        staffRepository: repo,
+      );
+      await world.go(tester, '/staff/s1');
+      expect(find.byTooltip('Login access'), findsNothing);
+      expect(find.byTooltip('Give login access'), findsNothing);
+      expect(find.textContaining('Linked to your own account'), findsOneWidget);
+      final button = find.byKey(const ValueKey('staff-self-unlink'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('staff-self-link-confirm')));
+      await tester.pumpAndSettle();
+      expect(repo.linkCalls, [(staffId: 's1', userId: null, updatedBy: _uid)]);
+    });
+
+    for (final size in const [Size(320, 568), Size(360, 740)]) {
+      testWidgets('fits a ${size.width.toInt()}px phone', (tester) async {
+        final world = await _pump(
+          tester,
+          role: UserRole.schoolAdmin,
+          size: size,
+          staffRepository: FakeStaffRepository(staff: [fakeStaff('s1')]),
+        );
+        await world.go(tester, '/staff/s1');
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('staff-self-link')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
   group('staff profile (manager)', () {
     testWidgets(
       'shows sections, management actions, and Documents; Teaching only for teachers',

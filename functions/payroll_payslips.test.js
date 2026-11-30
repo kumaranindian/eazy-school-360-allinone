@@ -97,6 +97,7 @@ test('a cancelled run is never readable', async () => {
 test('a staff member reads their own payslip: figures, the school, the one-off item; no warnings, no internal reasons', async () => {
   const { ctx } = env();
   await paidRun(ctx);
+  assert.equal((await ps.listMyPayslips(ctx, 't1', T, { schoolId: 'sA' })).result.linked, true);
   const list = (await ps.listMyPayslips(ctx, 't1', T, { schoolId: 'sA' })).result.payslips;
   assert.deepEqual(list, [{ branchId: 'b1', period: '2026-11', paidDate: '2026-11-30', netMinor: 2600000, currency: 'INR' }]);
   const p = (await ps.getMyPayslip(ctx, 't1', T, base())).result.payslip;
@@ -129,7 +130,7 @@ test('who is refused: parent, no staff record, another school, deactivated, bran
   }
   // signed in to the school and a staff role, but not a staff member of this branch / any branch
   assert.equal((await ps.getMyPayslip(ctx, 't4', T, base())).error, 'NOT_FOUND');
-  assert.deepEqual((await ps.listMyPayslips(ctx, 't4', T, { schoolId: 'sA' })).result.payslips, []);
+  assert.deepEqual((await ps.listMyPayslips(ctx, 't4', T, { schoolId: 'sA' })).result, { payslips: [], linked: false }, 'no staff record: says so');
   assert.equal((await ps.getMyPayslip(ctx, 'ba2', T, base())).error, 'NOT_FOUND', 'a branch admin of another branch');
   assert.equal((await ps.getMyPayslip(ctx, 'owner', T, base())).error, 'NOT_FOUND', 'a school admin with no staff record');
   for (const bad of [{ branchId: '../b' }, { period: '2026-13' }, { period: undefined }, { schoolId: '../x' }]) {

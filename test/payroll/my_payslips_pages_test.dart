@@ -186,6 +186,24 @@ void main() {
       );
     });
 
+    testWidgets(
+      'an account with no staff record is told why the list is empty',
+      (tester) async {
+        await _pump(
+          tester,
+          FakePayrollRepository()..mineLinked = false,
+          role: UserRole.schoolAdmin,
+          start: '/my-payslips',
+        );
+        expect(find.byKey(const ValueKey('mypay-not-linked')), findsOneWidget);
+        expect(find.textContaining('This is me'), findsOneWidget);
+        expect(
+          find.textContaining('once your school has paid the month'),
+          findsNothing,
+        );
+      },
+    );
+
     testWidgets('nothing yet says when payslips appear', (tester) async {
       await _pump(
         tester,

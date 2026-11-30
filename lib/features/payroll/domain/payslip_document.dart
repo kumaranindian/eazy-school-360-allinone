@@ -231,3 +231,21 @@ class MyPayslipSummary {
     currency: (m['currency'] as String?) ?? '',
   );
 }
+
+/// The signed-in staff member's payslips, and whether their sign-in is linked
+/// to a staff record at all ([linked] false explains an empty list). A server
+/// from before the flag existed reports nothing, read as linked.
+class MyPayslips {
+  final List<MyPayslipSummary> payslips;
+  final bool linked;
+
+  const MyPayslips({required this.payslips, this.linked = true});
+
+  factory MyPayslips.fromMap(Map<String, dynamic> m) => MyPayslips(
+    payslips: [
+      for (final p in (m['payslips'] as List? ?? const []))
+        MyPayslipSummary.fromMap(Map<String, dynamic>.from(p as Map)),
+    ],
+    linked: m['linked'] != false,
+  );
+}

@@ -42,7 +42,19 @@ class _List extends ConsumerWidget {
         message: userMessageFor(e),
         onRetry: () => ref.invalidate(myPayslipsProvider(schoolId)),
       ),
-      data: (rows) {
+      data: (loadedPayslips) {
+        final rows = loadedPayslips.payslips;
+        if (rows.isEmpty && !loadedPayslips.linked) {
+          return const EmptyView(
+            key: ValueKey('mypay-not-linked'),
+            icon: Icons.link_off_outlined,
+            message:
+                'Your account is not linked to a staff record, so no payslips '
+                'can be shown. A school admin on the payroll can open their '
+                'own staff profile and choose "This is me". Anyone else: ask '
+                'your school admin to give your staff record a login.',
+          );
+        }
         if (rows.isEmpty) {
           return const EmptyView(
             icon: Icons.request_page_outlined,

@@ -109,7 +109,7 @@ final payrollRunHistoryProvider = FutureProvider.autoDispose
     );
 
 final myPayslipsProvider = FutureProvider.autoDispose
-    .family<List<MyPayslipSummary>, String>(
+    .family<MyPayslips, String>(
       (ref, schoolId) =>
           ref.watch(payrollRepositoryProvider).myPayslips(schoolId),
     );

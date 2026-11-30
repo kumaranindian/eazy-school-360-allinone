@@ -13,12 +13,14 @@ import '../../../../shared/error/empty_view.dart';
 import '../../../../shared/loading/async_value_widget.dart';
 import '../../../students/presentation/widgets/person_photo_picker.dart';
 import '../../domain/staff.dart';
+import '../../domain/staff_self_link.dart';
 import '../providers/staff_providers.dart';
 import '../../../users/domain/login_provisioning.dart';
 import '../../../users/presentation/widgets/provision_logins_dialog.dart';
 import '../widgets/staff_login_access.dart';
 import '../widgets/staff_branch_scope.dart';
 import '../widgets/staff_documents_tab.dart';
+import '../widgets/staff_self_link_button.dart';
 import '../widgets/staff_status_chip.dart';
 import '../widgets/staff_status_dialog.dart';
 import '../widgets/teaching_tab.dart';
@@ -75,6 +77,15 @@ class StaffProfileView extends ConsumerWidget {
           );
         }
         final userId = tenant.user.userId;
+        final selfLink = StaffSelfLink.actionFor(
+          staff: staff,
+          callerRole: tenant.user.role,
+          callerUid: userId,
+          canManageStaff: canManage,
+        );
+        // Your own record: your login is not changed from here (the server
+        // refuses changing your own login).
+        final isMine = StaffSelfLink.isMine(staff, userId);
         final tabs = <(Tab, Widget)>[
           (
             const Tab(text: 'Profile'),
@@ -82,6 +93,7 @@ class StaffProfileView extends ConsumerWidget {
               staff: staff,
               canManage: canManage,
               currentUserId: userId,
+              selfLink: selfLink,
             ),
           ),
           if (staff.isTeacher)
@@ -121,38 +133,39 @@ class StaffProfileView extends ConsumerWidget {
                       ),
                       // STF-01-OBS-03: one clear action. Without a login it
                       // opens "Give login access"; with one, its settings.
-                      IconButton(
-                        key: const ValueKey('staff-give-login'),
-                        icon: const Icon(Icons.key_outlined),
-                        tooltip: staff.userId == null
-                            ? 'Give login access'
-                            : 'Login access',
-                        onPressed: () async {
-                          final Future<bool?> opened = staff.userId == null
-                              ? showProvisionLoginsDialog(
-                                  context: context,
-                                  schoolId: staff.schoolId,
-                                  branchId: staff.branchId,
-                                  kind: LoginKind.staff,
-                                  people: [
-                                    (
-                                      id: staff.staffId,
-                                      name: staff.displayName,
-                                      email: staff.email,
-                                    ),
-                                  ],
-                                )
-                              : openStaffLoginAccess(
-                                  context,
-                                  schoolId: staff.schoolId,
-                                  branchId: staff.branchId,
-                                  staff: staff,
-                                );
-                          if (await opened == true && context.mounted) {
-                            ref.invalidate(staffProvider);
-                          }
-                        },
-                      ),
+                      if (!isMine)
+                        IconButton(
+                          key: const ValueKey('staff-give-login'),
+                          icon: const Icon(Icons.key_outlined),
+                          tooltip: staff.userId == null
+                              ? 'Give login access'
+                              : 'Login access',
+                          onPressed: () async {
+                            final Future<bool?> opened = staff.userId == null
+                                ? showProvisionLoginsDialog(
+                                    context: context,
+                                    schoolId: staff.schoolId,
+                                    branchId: staff.branchId,
+                                    kind: LoginKind.staff,
+                                    people: [
+                                      (
+                                        id: staff.staffId,
+                                        name: staff.displayName,
+                                        email: staff.email,
+                                      ),
+                                    ],
+                                  )
+                                : openStaffLoginAccess(
+                                    context,
+                                    schoolId: staff.schoolId,
+                                    branchId: staff.branchId,
+                                    staff: staff,
+                                  );
+                            if (await opened == true && context.mounted) {
+                              ref.invalidate(staffProvider);
+                            }
+                          },
+                        ),
                       IconButton(
                         icon: const Icon(Icons.flag_outlined),
                         tooltip: 'Change status',
@@ -186,11 +199,13 @@ class _ProfileTab extends ConsumerWidget {
   final Staff staff;
   final bool canManage;
   final String currentUserId;
+  final SelfLinkAction selfLink;
 
   const _ProfileTab({
     required this.staff,
     required this.canManage,
     required this.currentUserId,
+    this.selfLink = SelfLinkAction.none,
   });
 
   @override
@@ -263,13 +278,27 @@ class _ProfileTab extends ConsumerWidget {
           rows: [
             _Row(
               'Login',
-              staff.userId == null
-                  ? 'None yet. Use "Give login access" (key icon above) to '
-                        'let this person sign in.'
+              StaffSelfLink.isMine(staff, currentUserId)
+                  ? 'Linked to your own account. Your payslips, leave and '
+                        'staff profile reach you through it.'
+                  : staff.userId == null
+                  ? selfLink == SelfLinkAction.link
+                        ? 'None yet. Use "Give login access" (key icon above) '
+                              'to let this person sign in. If this record is '
+                              'you, link your own account instead.'
+                        : 'None yet. Use "Give login access" (key icon above) '
+                              'to let this person sign in.'
                   : 'Has a login. The key icon above changes or switches it '
                         'off.',
             ),
           ],
+          footer: selfLink == SelfLinkAction.none
+              ? null
+              : StaffSelfLinkButton(
+                  staff: staff,
+                  action: selfLink,
+                  currentUserId: currentUserId,
+                ),
         ),
     ];
 
@@ -355,8 +384,9 @@ class _Row {
 class _SectionCard extends StatelessWidget {
   final String title;
   final List<_Row> rows;
+  final Widget? footer;
 
-  const _SectionCard({required this.title, required this.rows});
+  const _SectionCard({required this.title, required this.rows, this.footer});
 
   @override
   Widget build(BuildContext context) {
@@ -385,6 +415,10 @@ class _SectionCard extends StatelessWidget {
                   ],
                 ),
               ),
+            if (footer != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              footer!,
+            ],
           ],
         ),
       ),

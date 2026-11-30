@@ -62,7 +62,9 @@ async function listMyPayslips(ctx, uid, token, data) {
     }
   }
   rows.sort((a, b) => (a.period < b.period ? 1 : a.period > b.period ? -1 : 0));
-  return { result: { payslips: rows } };
+  // `linked: false` = no staff record carries this sign-in, so the app can say why the list is empty (an admin
+  // who is also on the payroll links their account from the staff profile: "This is me").
+  return { result: { payslips: rows, linked: mine.length > 0 } };
 }
 
 /** One of the caller's own payslips, once its run is paid. Anything else is NOT_FOUND (an unpublished run is not hinted at). */
