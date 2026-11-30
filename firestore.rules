@@ -37,6 +37,18 @@ service cloud.firestore {
       return request.resource.data;
     }
 
+    // Same reason (2026-11-30: the release was 5.3 KB over the limit): the
+    // stored document, the caller and the request time, each as a call.
+    function od() {
+      return resource.data;
+    }
+    function me() {
+      return request.auth.uid;
+    }
+    function now() {
+      return request.time;
+    }
+
     // Shared blocks, each written once (the release has a compiled-size
     // limit; see CLAUDE.md).
 
@@ -68,10 +80,10 @@ service cloud.firestore {
     // A leave record about a student their parent may read, or about a staff
     // member that person may read.
     function leaveSubjectVisible(schoolId, branchId) {
-      return (resource.data.subjectKind == 'STUDENT'
-          && canAccessAsParent(schoolId, branchId, resource.data.subjectId))
-        || (resource.data.subjectKind == 'STAFF'
-          && isOwnLeaveStaff(schoolId, branchId, resource.data.subjectId));
+      return (od().subjectKind == 'STUDENT'
+          && canAccessAsParent(schoolId, branchId, od().subjectId))
+        || (od().subjectKind == 'STAFF'
+          && isOwnLeaveStaff(schoolId, branchId, od().subjectId));
     }
 
     // A leave type's pay type, entitlement (half days, 1..732) and status.
@@ -92,9 +104,9 @@ service cloud.firestore {
       let t = getAfter(ttDoc(schoolId, branchId, 'timetables', nd().supersededBy)).data;
       return nd().supersededBy is string
         && t.status == 'PUBLISHED'
-        && t.classId == resource.data.classId
-        && t.sectionId == resource.data.sectionId
-        && (!sameYear || t.academicYearId == resource.data.academicYearId);
+        && t.classId == od().classId
+        && t.sectionId == od().sectionId
+        && (!sameYear || t.academicYearId == od().academicYearId);
     }
 
     // An attendance register (day) edit: counts, status and finalization.
@@ -111,7 +123,7 @@ service cloud.firestore {
 
     // The write bumps the revision by exactly one.
     function revisionNext() {
-      return nd().revision == resource.data.revision + 1;
+      return nd().revision == od().revision + 1;
     }
 
     function isSignedIn() {
@@ -127,11 +139,11 @@ service cloud.firestore {
     }
 
     function hasProfile() {
-      return isSignedIn() && exists(userPath(request.auth.uid));
+      return isSignedIn() && exists(userPath(me()));
     }
 
     function callerProfile() {
-      return get(userPath(request.auth.uid)).data;
+      return get(userPath(me())).data;
     }
 
     function callerRole() {
@@ -226,7 +238,7 @@ service cloud.firestore {
     // and the admission callables check the exact birthday).
     function dobPossible(d) {
       return d.get('dateOfBirth', null) == null
-        || (d.dateOfBirth is timestamp && d.dateOfBirth <= request.time - duration.value(730, 'd'));
+        || (d.dateOfBirth is timestamp && d.dateOfBirth <= now() - duration.value(730, 'd'));
     }
 
     // Completed years on y-m-dd; a stored date is local midnight, so +12h lands
@@ -365,8 +377,8 @@ service cloud.firestore {
     // Grants are written by the requestSupportAccess callable (reason, time box,
     // visible to the school) and keyed `{adminUid}__{schoolId}`.
     function supportRead(schoolId) {
-      let d = get(/databases/$(database)/documents/supportGrants/$(request.auth.uid + '__' + schoolId)).data;
-      return request.method in ['get', 'list'] && d.expiresAt > request.time && d.revokedAt == null;
+      let d = get(/databases/$(database)/documents/supportGrants/$(me() + '__' + schoolId)).data;
+      return request.method in ['get', 'list'] && d.expiresAt > now() && d.revokedAt == null;
     }
 
     function isSchoolAdminOf(schoolId) {
@@ -462,7 +474,7 @@ service cloud.firestore {
     // Missing document ⇒ no access (never a fallback to branch-wide).
     function teacherAccessPath(schoolId, branchId) {
       return /databases/$(database)/documents/schools/$(schoolId)/branches/$(branchId)
-        /teacherAccess/$(request.auth.uid);
+        /teacherAccess/$(me());
     }
 
     // The caller is an ACTIVE teacher of this school+branch assigned to the
@@ -623,7 +635,7 @@ service cloud.firestore {
     function staffDatesOk(d) {
       return d.joiningDate is timestamp
         && d.joiningDate >= d.dateOfBirth + duration.value(6570, 'd')
-        && d.joiningDate <= request.time + duration.value(93, 'd');
+        && d.joiningDate <= now() + duration.value(93, 'd');
     }
 
     // STF-01-DEF-02: one phone (by its digits) and one email per active staff
@@ -729,7 +741,7 @@ service cloud.firestore {
     // client-supplied field.
     function isOwnStaffRecord(schoolId, branchId, staffData) {
       return callerWorksInBranch(schoolId, branchId)
-        && staffData.userId != null && staffData.userId == request.auth.uid;
+        && staffData.userId != null && staffData.userId == me();
     }
 
     // ---- Attendance (Milestone 5) --------------------------------------
@@ -758,7 +770,7 @@ service cloud.firestore {
       return callerIsInBranchAs(schoolId, branchId, 'TEACHER')
         && exists(classTeacherSlotPath(schoolId, branchId, academicYearId, classId, sectionId))
         && get(staffPath(schoolId, branchId,
-             get(classTeacherSlotPath(schoolId, branchId, academicYearId, classId, sectionId)).data.teacherStaffId)).data.userId == request.auth.uid
+             get(classTeacherSlotPath(schoolId, branchId, academicYearId, classId, sectionId)).data.teacherStaffId)).data.userId == me()
         && get(staffPath(schoolId, branchId,
              get(classTeacherSlotPath(schoolId, branchId, academicYearId, classId, sectionId)).data.teacherStaffId)).data.status == 'ACTIVE';
     }
@@ -812,7 +824,7 @@ service cloud.firestore {
     // of slack for timezones). Past dates are allowed — that is what a late
     // entry or a correction is.
     function notFutureAttendance(data) {
-      return data.attendanceDate is timestamp && data.attendanceDate <= request.time + duration.value(1, 'd');
+      return data.attendanceDate is timestamp && data.attendanceDate <= now() + duration.value(1, 'd');
     }
 
     function validRemarks(data) {
@@ -832,7 +844,7 @@ service cloud.firestore {
 
     function validDayFinalization(data) {
       return data.status == 'DRAFT'
-        || (data.status == 'FINALIZED' && data.finalizedBy == request.auth.uid && data.finalizedAt == request.time);
+        || (data.status == 'FINALIZED' && data.finalizedBy == me() && data.finalizedAt == now());
     }
 
     // ---- Fees (Milestone 6) --------------------------------------------
@@ -946,7 +958,7 @@ service cloud.firestore {
     function isOwnLeaveStaff(schoolId, branchId, staffId) {
       return callerWorksInBranch(schoolId, branchId)
         && exists(staffPath(schoolId, branchId, staffId))
-        && get(staffPath(schoolId, branchId, staffId)).data.userId == request.auth.uid
+        && get(staffPath(schoolId, branchId, staffId)).data.userId == me()
         && get(staffPath(schoolId, branchId, staffId)).data.status == 'ACTIVE';
     }
 
@@ -1020,7 +1032,7 @@ service cloud.firestore {
         && leaveHistoryAfter(schoolId, branchId, applicationId, revision).fromStatus == fromStatus
         && leaveHistoryAfter(schoolId, branchId, applicationId, revision).toStatus == toStatus
         && leaveHistoryAfter(schoolId, branchId, applicationId, revision).event == event
-        && leaveHistoryAfter(schoolId, branchId, applicationId, revision).actorId == request.auth.uid;
+        && leaveHistoryAfter(schoolId, branchId, applicationId, revision).actorId == me();
     }
 
     // ---- Timetable & substitution (Milestone 8) -------------------------
@@ -1116,7 +1128,7 @@ service cloud.firestore {
         && getAfter(ttDoc(schoolId, branchId, 'timetableHistory', timetableId + '__' + string(data.revision))).data.event
              == data.lastEvent
         && getAfter(ttDoc(schoolId, branchId, 'timetableHistory', timetableId + '__' + string(data.revision))).data.actorId
-             == request.auth.uid;
+             == me();
     }
 
     function validEffectiveRange(data) {
@@ -1138,7 +1150,7 @@ service cloud.firestore {
         && getAfter(ttDoc(schoolId, branchId, 'substitutionHistory', id + '__' + string(data.revision))).data.event
              == data.lastEvent
         && getAfter(ttDoc(schoolId, branchId, 'substitutionHistory', id + '__' + string(data.revision))).data.actorId
-             == request.auth.uid;
+             == me();
     }
 
     function validSubstituteTeacher(schoolId, branchId, data) {
@@ -1197,7 +1209,7 @@ service cloud.firestore {
       let path = staffPath(schoolId, branchId, staffId);
       return p.status == 'ACTIVE' && p.schoolId == schoolId && branchRoleOf(p, branchId) != null
         && exists(path)
-        && get(path).data.userId == request.auth.uid
+        && get(path).data.userId == me()
         && get(path).data.status == 'ACTIVE';
     }
 
@@ -1224,7 +1236,7 @@ service cloud.firestore {
         && existsAfter(path)
         && getAfter(path).data.revision == n.revision
         && n.recipientUserId == getAfter(path).data.submittedBy
-        && getAfter(path).data.updatedBy == request.auth.uid
+        && getAfter(path).data.updatedBy == me()
         && {'RETURN': 'HOMEWORK_RETURNED', 'GRADE': 'HOMEWORK_GRADED'}[getAfter(path).data.lastEvent] == n.type;
     }
 
@@ -1246,7 +1258,7 @@ service cloud.firestore {
       return existsAfter(path)
         && getAfter(path).data.event == data.lastEvent
         && getAfter(path).data.toStatus == data.status
-        && getAfter(path).data.actorId == request.auth.uid;
+        && getAfter(path).data.actorId == me();
     }
 
     function homeworkNoticeOk(schoolId, branchId, id, data, event) {
@@ -1279,7 +1291,7 @@ service cloud.firestore {
       return existsAfter(path)
         && getAfter(path).data.event == data.lastEvent
         && getAfter(path).data.status == data.status
-        && getAfter(path).data.actorId == request.auth.uid;
+        && getAfter(path).data.actorId == me();
     }
 
     // A parent's FIRST submission for a linked, correctly placed child.
@@ -1293,11 +1305,11 @@ service cloud.firestore {
         && data.classId == hw.classId && data.sectionId == hw.sectionId
         && student.status == 'ACTIVE'
         && studentInSection(student, hw.classId, hw.sectionId)
-        && data.submittedBy == request.auth.uid
-        && data.submittedAt == request.time && data.createdAt == request.time && data.updatedAt == request.time
-        && data.createdBy == request.auth.uid && data.updatedBy == request.auth.uid
+        && data.submittedBy == me()
+        && data.submittedAt == now() && data.createdAt == now() && data.updatedAt == now()
+        && data.createdBy == me() && data.updatedBy == me()
         && data.revision == 1 && data.lastEvent == 'SUBMIT'
-        && (request.time <= hw.dueAt
+        && (now() <= hw.dueAt
             ? (data.status == 'SUBMITTED' && data.late == false)
             : (hw.allowLate == true && data.status == 'LATE_SUBMITTED' && data.late == true))
         && validSubmissionContent(hw, data)
@@ -1317,9 +1329,9 @@ service cloud.firestore {
         && before.status in ['SUBMITTED', 'LATE_SUBMITTED', 'RESUBMITTED', 'RETURNED_FOR_REVISION']
         && after.status == 'RESUBMITTED' && after.lastEvent == 'RESUBMIT'
         && (before.status == 'RETURNED_FOR_REVISION'
-            || (hw.allowResubmission == true && (request.time <= hw.dueAt || hw.allowLate == true)))
-        && after.late == (before.late == true || request.time > hw.dueAt)
-        && after.submittedBy == request.auth.uid && after.submittedAt == request.time
+            || (hw.allowResubmission == true && (now() <= hw.dueAt || hw.allowLate == true)))
+        && after.late == (before.late == true || now() > hw.dueAt)
+        && after.submittedBy == me() && after.submittedAt == now()
         && after.diff(before).affectedKeys().hasOnly(['status', 'late', 'textAnswer', 'attachments',
              'revision', 'lastEvent', 'submittedBy', 'submittedAt', 'updatedAt', 'updatedBy'])
         && validSubmissionContent(hw, after);
@@ -1335,7 +1347,7 @@ service cloud.firestore {
           // grade: marks within the homework's maximum
           (before.status in ['SUBMITTED', 'LATE_SUBMITTED', 'RESUBMITTED', 'GRADED']
             && after.status == 'GRADED' && after.lastEvent == 'GRADE'
-            && after.gradedBy == request.auth.uid && after.gradedAt == request.time
+            && after.gradedBy == me() && after.gradedAt == now()
             && (hw.maxMarks == null
                 ? after.marks == null
                 : (after.marks is int && after.marks >= 0 && after.marks <= hw.maxMarks))
@@ -1348,14 +1360,14 @@ service cloud.firestore {
             && after.status == 'RETURNED_FOR_REVISION' && after.lastEvent == 'RETURN'
             && after.feedback is string && after.feedback.size() >= 3
             && after.marks == null && after.gradedBy == null
-            && after.reviewedBy == request.auth.uid && after.reviewedAt == request.time
+            && after.reviewedBy == me() && after.reviewedAt == now()
             && keys.hasOnly(['status', 'marks', 'feedback', 'gradedBy', 'gradedByName', 'gradedAt',
                              'reviewedBy', 'reviewedAt', 'revision', 'lastEvent', 'updatedAt', 'updatedBy']))
           ||
           // mark as reviewed (no change of state)
           (before.status in ['SUBMITTED', 'LATE_SUBMITTED', 'RESUBMITTED']
             && after.status == before.status && after.lastEvent == 'REVIEW'
-            && after.reviewedBy == request.auth.uid && after.reviewedAt == request.time
+            && after.reviewedBy == me() && after.reviewedAt == now()
             && keys.hasOnly(['reviewedBy', 'reviewedAt', 'revision', 'lastEvent', 'updatedAt', 'updatedBy']))
         );
     }
@@ -1364,7 +1376,7 @@ service cloud.firestore {
       let path = ttDoc(schoolId, branchId, 'announcementHistory', id + '__' + string(data.revision));
       return existsAfter(path)
         && getAfter(path).data.event == data.lastEvent
-        && getAfter(path).data.actorId == request.auth.uid;
+        && getAfter(path).data.actorId == me();
     }
 
     // Immutable fields (tenant, audience, author, creation audit) are
@@ -1374,9 +1386,9 @@ service cloud.firestore {
       let p = callerProfile();
       let diff = after.diff(before).affectedKeys();
       return (profileManages(p, schoolId, branchId)
-              || (p.status == 'ACTIVE' && before.authorId == request.auth.uid))
-        && after.updatedAt == request.time
-        && after.updatedBy == request.auth.uid
+              || (p.status == 'ACTIVE' && before.authorId == me()))
+        && after.updatedAt == now()
+        && after.updatedBy == me()
         && after.revision == before.revision + 1
         && announcementHistoryOk(schoolId, branchId, id, after)
         && (
@@ -1389,8 +1401,8 @@ service cloud.firestore {
           // publish: still addressed within the author's authority, the
           // notice is written with it, and a stored expiry follows the start
           (before.status == 'DRAFT' && after.status == 'PUBLISHED' && after.lastEvent == 'PUBLISHED'
-            && after.publishedBy == request.auth.uid
-            && after.publishedAt == request.time
+            && after.publishedBy == me()
+            && after.publishedAt == now()
             && after.publishAt is timestamp
             && (after.expiresAt == null
                 || (after.expiresAt is timestamp && after.expiresAt > after.publishAt))
@@ -1432,7 +1444,7 @@ service cloud.firestore {
       return p.status == 'ACTIVE' && p.schoolId == schoolId
         && branchRoleOf(p, branchId) == 'TEACHER'
         && exists(slot)
-        && get(staffPath(schoolId, branchId, get(slot).data.teacherStaffId)).data.userId == request.auth.uid
+        && get(staffPath(schoolId, branchId, get(slot).data.teacherStaffId)).data.userId == me()
         && get(staffPath(schoolId, branchId, get(slot).data.teacherStaffId)).data.status == 'ACTIVE';
     }
 
@@ -1451,7 +1463,7 @@ service cloud.firestore {
     function isAnnouncementAuthorOrManager(schoolId, branchId, authorId) {
       let p = callerProfile();
       return profileManages(p, schoolId, branchId)
-        || (p.status == 'ACTIVE' && authorId == request.auth.uid);
+        || (p.status == 'ACTIVE' && authorId == me());
     }
 
     // ---- Examinations, marks and results (Milestone 10) ----------------
@@ -1470,7 +1482,7 @@ service cloud.firestore {
       return existsAfter(path)
         && getAfter(path).data.event == data.lastEvent
         && getAfter(path).data.toStatus == data.status
-        && getAfter(path).data.actorId == request.auth.uid;
+        && getAfter(path).data.actorId == me();
     }
 
     function examNoteOk(schoolId, branchId, id, data) {
@@ -1530,7 +1542,7 @@ service cloud.firestore {
       let path = ttDoc(schoolId, branchId, 'marksRevisions', id + '__' + string(d.revision));
       return existsAfter(path)
         && getAfter(path).data.status == d.status
-        && getAfter(path).data.actorId == request.auth.uid;
+        && getAfter(path).data.actorId == me();
     }
 
     // One entry written (created or revised) by a person allowed to enter it,
@@ -1559,7 +1571,7 @@ service cloud.firestore {
       return existsAfter(path)
         && getAfter(path).data.event == data.lastEvent
         && getAfter(path).data.toStatus == data.status
-        && getAfter(path).data.actorId == request.auth.uid;
+        && getAfter(path).data.actorId == me();
     }
 
     // The examination's approved-sheet counter moves by `delta` in the same commit.
@@ -1573,7 +1585,7 @@ service cloud.firestore {
       let exam = get(ttDoc(schoolId, branchId, 'examinations', before.examId)).data;
       let diff = after.diff(before).affectedKeys();
       return p.status == 'ACTIVE' && exam.status == 'IN_PROGRESS'
-        && after.updatedAt == request.time && after.updatedBy == request.auth.uid
+        && after.updatedAt == now() && after.updatedBy == me()
         && (
           // the roster size moves with saves (no state change)
           (before.status in ['DRAFT', 'RETURNED'] && after.status == before.status
@@ -1585,7 +1597,7 @@ service cloud.firestore {
           // submit for review
           (before.status in ['DRAFT', 'RETURNED'] && after.status == 'SUBMITTED'
             && after.lastEvent == 'SUBMITTED' && after.revision == before.revision + 1
-            && after.submittedBy == request.auth.uid && after.submittedAt == request.time
+            && after.submittedBy == me() && after.submittedAt == now()
             && diff.hasOnly(['status', 'submittedBy', 'submittedAt', 'revision', 'lastEvent',
                              'updatedAt', 'updatedBy'])
             && sheetHistoryOk(schoolId, branchId, id, after)
@@ -1594,8 +1606,8 @@ service cloud.firestore {
           // approve: an administrator; not the submitter unless school admin
           (before.status == 'SUBMITTED' && after.status == 'APPROVED'
             && after.lastEvent == 'APPROVED' && after.revision == before.revision + 1
-            && after.approvedBy == request.auth.uid && after.approvedAt == request.time
-            && (before.submittedBy != request.auth.uid
+            && after.approvedBy == me() && after.approvedAt == now()
+            && (before.submittedBy != me()
                 || p.role in ['SCHOOL_ADMIN', 'PLATFORM_ADMIN'])
             && diff.hasOnly(['status', 'approvedBy', 'approvedAt', 'revision', 'lastEvent',
                              'updatedAt', 'updatedBy'])
@@ -1618,7 +1630,7 @@ service cloud.firestore {
     function examUpdateOk(schoolId, branchId, id, before, after) {
       let diff = after.diff(before).affectedKeys();
       return profileManages(callerProfile(), schoolId, branchId)
-        && after.updatedAt == request.time && after.updatedBy == request.auth.uid
+        && after.updatedAt == now() && after.updatedBy == me()
         && (
           // counters that move with other documents (no revision)
           (after.revision == before.revision && after.status == before.status
@@ -1666,14 +1678,14 @@ service cloud.firestore {
                 && after.resultCount is int && after.resultCount >= 1
                 && after.resultsWritten == 0
                 && after.schemeSnapshot is map
-                && after.finalizedBy == request.auth.uid
+                && after.finalizedBy == me()
                 && diff.hasOnly(['status', 'resultVersion', 'resultCount', 'resultsWritten', 'schemeSnapshot',
                                  'finalizedBy', 'revision', 'lastEvent', 'updatedAt', 'updatedBy']))
               ||
               // publish: every result of this version written; notice with it
               (before.status == 'COMPLETED' && after.status == 'PUBLISHED' && after.lastEvent == 'PUBLISHED'
                 && before.resultCount >= 1 && before.resultsWritten == before.resultCount
-                && after.publishedBy == request.auth.uid && after.publishedAt == request.time
+                && after.publishedBy == me() && after.publishedAt == now()
                 && diff.hasOnly(['status', 'publishedBy', 'publishedAt', 'revision', 'lastEvent',
                                  'updatedAt', 'updatedBy'])
                 && existsAfter(ttDoc(schoolId, branchId, 'broadcastNotices',
@@ -1790,7 +1802,7 @@ service cloud.firestore {
       return existsAfter(path)
         && getAfter(path).data.event == data.lastEvent
         && getAfter(path).data.toStatus == data.status
-        && getAfter(path).data.actorId == request.auth.uid;
+        && getAfter(path).data.actorId == me();
     }
 
     function messageBodyOk(d) {
@@ -1800,20 +1812,20 @@ service cloud.firestore {
     }
 
     function conversationUpdateOk(schoolId, branchId, id, before, after) {
-      let uid = request.auth.uid;
+      let uid = me();
       let isParent = uid == before.parentUserId;
       let isTeacher = uid == before.teacherUserId;
       let diff = after.diff(before).affectedKeys();
       let msgPath = convMessagePath(schoolId, branchId, id, after.lastMessageId);
       return callerProfile().status == 'ACTIVE' && (isParent || isTeacher
           || profileManages(callerProfile(), schoolId, branchId))
-        && after.updatedAt == request.time && after.updatedBy == uid
+        && after.updatedAt == now() && after.updatedBy == uid
         && (
           // a new message: same commit as the message document
           ((isParent || isTeacher) && before.status == 'OPEN' && after.status == 'OPEN'
             && after.revision == before.revision
             && after.messageCount == before.messageCount + 1
-            && after.lastMessageAt == request.time
+            && after.lastMessageAt == now()
             && existsAfter(msgPath)
             && getAfter(msgPath).data.senderUserId == uid
             && (isParent
@@ -1826,9 +1838,9 @@ service cloud.firestore {
           ||
           // reading clears only the reader's own counter
           (after.revision == before.revision && after.status == before.status
-            && ((isParent && after.unreadForParent == 0 && after.lastReadParentAt == request.time
+            && ((isParent && after.unreadForParent == 0 && after.lastReadParentAt == now()
                  && diff.hasOnly(['unreadForParent', 'lastReadParentAt', 'updatedAt', 'updatedBy']))
-                || (isTeacher && after.unreadForTeacher == 0 && after.lastReadTeacherAt == request.time
+                || (isTeacher && after.unreadForTeacher == 0 && after.lastReadTeacherAt == now()
                  && diff.hasOnly(['unreadForTeacher', 'lastReadTeacherAt', 'updatedAt', 'updatedBy']))))
           ||
           // status changes: revision + 1 with an event record
@@ -1849,7 +1861,7 @@ service cloud.firestore {
               ((isParent || isTeacher) && before.flagged == false && after.flagged == true
                 && after.status == before.status && after.lastEvent == 'REPORTED'
                 && after.flaggedBy == uid && after.flagReason is string && after.flagReason.size() >= 3
-                && after.flaggedAt == request.time
+                && after.flaggedAt == now()
                 && diff.hasOnly(['flagged', 'flagReason', 'flaggedBy', 'flaggedAt', 'revision',
                                  'lastEvent', 'updatedAt', 'updatedBy']))
             ))
@@ -1865,9 +1877,9 @@ service cloud.firestore {
       return n.conversationId is string && n.messageId is string
         && notificationId == 'msg__' + n.messageId
         && existsAfter(msg)
-        && getAfter(msg).data.senderUserId == request.auth.uid
+        && getAfter(msg).data.senderUserId == me()
         && n.recipientUserId in conv.participants
-        && n.recipientUserId != request.auth.uid;
+        && n.recipientUserId != me();
     }
 
     // Roles an admin may assign/manage. PLATFORM_ADMIN and SCHOOL_ADMIN can
@@ -1912,10 +1924,10 @@ service cloud.firestore {
         && !hasProfile()
         && !exists(schoolPath(schoolId))
         && existsAfter(schoolPath(schoolId))
-        && getAfter(schoolPath(schoolId)).data.createdBy == request.auth.uid
-        && existsAfter(userPath(request.auth.uid))
-        && getAfter(userPath(request.auth.uid)).data.schoolId == schoolId
-        && getAfter(userPath(request.auth.uid)).data.role == 'SCHOOL_ADMIN';
+        && getAfter(schoolPath(schoolId)).data.createdBy == me()
+        && existsAfter(userPath(me()))
+        && getAfter(userPath(me())).data.schoolId == schoolId
+        && getAfter(userPath(me())).data.role == 'SCHOOL_ADMIN';
     }
 
     // ---- Audit fields --------------------------------------------------
@@ -1925,21 +1937,21 @@ service cloud.firestore {
     // client-chosen.
 
     function validCreateAudit() {
-      return nd().createdAt == request.time
-        && nd().updatedAt == request.time
-        && nd().createdBy == request.auth.uid
-        && nd().updatedBy == request.auth.uid;
+      return nd().createdAt == now()
+        && nd().updatedAt == now()
+        && nd().createdBy == me()
+        && nd().updatedBy == me();
     }
 
     function validUpdateAudit() {
-      return nd().updatedAt == request.time
-        && nd().updatedBy == request.auth.uid
-        && nd().createdAt == resource.data.createdAt
-        && nd().createdBy == resource.data.createdBy;
+      return nd().updatedAt == now()
+        && nd().updatedBy == me()
+        && nd().createdAt == od().createdAt
+        && nd().createdBy == od().createdBy;
     }
 
     function changedOnly(keys) {
-      return nd().diff(resource.data).affectedKeys().hasOnly(keys);
+      return nd().diff(od()).affectedKeys().hasOnly(keys);
     }
 
     // ---- /users/{userId} ----------------------------------------------
@@ -1949,11 +1961,11 @@ service cloud.firestore {
     // FIRESTORE_ARCHITECTURE.md → "Why /users is flat".
     match /users/{userId} {
       allow read: if isSignedIn() && (
-        request.auth.uid == userId ||
-        (isPlatformAdmin() && supportRead(resource.data.schoolId)) ||
-        (isActiveCaller() && resource.data.schoolId == callerSchoolId() && (
+        me() == userId ||
+        (isPlatformAdmin() && supportRead(od().schoolId)) ||
+        (isActiveCaller() && od().schoolId == callerSchoolId() && (
           callerRole() == 'SCHOOL_ADMIN' ||
-          (callerRole() == 'BRANCH_ADMIN' && resource.data.branchId == callerBranchId())
+          (callerRole() == 'BRANCH_ADMIN' && od().branchId == callerBranchId())
         ))
       );
 
@@ -1962,7 +1974,7 @@ service cloud.firestore {
         && !('branchRoles' in nd()) && (
         // (a) Self-signup: own profile, SCHOOL_ADMIN of the brand-new school
         //     being created in this same batch — never an existing school.
-        (request.auth.uid == userId
+        (me() == userId
           && nd().schoolId is string
           && isSelfSignupBatchFor(nd().schoolId)
           && nd().role == 'SCHOOL_ADMIN'
@@ -1983,15 +1995,15 @@ service cloud.firestore {
       allow update: if isSignedIn() && validUpdateAudit() && (
         // Self, while active: profile fields only. role, schoolId,
         // branchId, status, email, and audit-origin fields are immutable.
-        (request.auth.uid == userId
-          && resource.data.status == 'ACTIVE'
+        (me() == userId
+          && od().status == 'ACTIVE'
           && changedOnly(['name', 'phone', 'photoUrl', 'updatedAt', 'updatedBy']))
         ||
         // School admin managing a subordinate in their own school. Can't
         // touch another SCHOOL_ADMIN/PLATFORM_ADMIN, can't grant either
         // role, can't move anyone to another school.
-        (isSchoolAdminOf(resource.data.schoolId)
-          && resource.data.role in schoolAdminManagedRoles()
+        (isSchoolAdminOf(od().schoolId)
+          && od().role in schoolAdminManagedRoles()
           && nd().role in schoolAdminManagedRoles()
           && nd().status in ['ACTIVE', 'INVITED', 'DISABLED']
           // linkedParentId: granting a PARENT-role subordinate portal
@@ -2001,8 +2013,8 @@ service cloud.firestore {
         ||
         // Branch admin managing a non-admin in their own branch. Can't move
         // them to another branch.
-        (isBranchAdminOf(resource.data.schoolId, resource.data.branchId)
-          && resource.data.role in branchAdminManagedRoles()
+        (isBranchAdminOf(od().schoolId, od().branchId)
+          && od().role in branchAdminManagedRoles()
           && nd().role in branchAdminManagedRoles()
           && nd().status in ['ACTIVE', 'INVITED', 'DISABLED']
           && changedOnly(['role', 'status', 'name', 'phone', 'photoUrl', 'linkedParentId', 'updatedAt', 'updatedBy']))
@@ -2038,7 +2050,7 @@ service cloud.firestore {
             'updatedAt', 'updatedBy',
           ])
           && validRegional(nd())
-          && currencyUnchangedOrOpen(resource.data, nd()))
+          && currencyUnchangedOrOpen(od(), nd()))
         // No platform-admin clause: school status and other platform-level
         // changes go through audited callables, never a client write.
       );
@@ -2082,9 +2094,9 @@ service cloud.firestore {
         // school may write it; creating the parent needs canManageStudentData.
         allow create, update: if isActiveCaller() && callerSchoolId() == schoolId
           && nd().keys().hasOnly(['schoolId', 'branchId', 'parentId', 'email', 'createdAt', 'createdBy'])
-          && nd().createdBy == request.auth.uid
+          && nd().createdBy == me()
           && parentHoldsEmail(schoolId, nd(), emailKey)
-          && (resource == null || !parentHoldsEmail(schoolId, resource.data, emailKey));
+          && (resource == null || !parentHoldsEmail(schoolId, od(), emailKey));
       }
 
       // STF-01-DEF-02: see staffContactsOk. Written with the staff member;
@@ -2093,11 +2105,11 @@ service cloud.firestore {
         allow get: if isActiveCaller() && callerSchoolId() == schoolId && callerRole() != 'PARENT';
         allow create, update: if isActiveCaller() && callerSchoolId() == schoolId
           && nd().keys().hasOnly(['schoolId', 'branchId', 'staffId', 'kind', 'createdAt', 'createdBy'])
-          && nd().createdBy == request.auth.uid
+          && nd().createdBy == me()
           && staffHoldsContact(schoolId, nd(), key)
-          && (resource == null || !staffHoldsContact(schoolId, resource.data, key));
+          && (resource == null || !staffHoldsContact(schoolId, od(), key));
         allow delete: if isActiveCaller() && callerSchoolId() == schoolId
-          && !staffHoldsContact(schoolId, resource.data, key);
+          && !staffHoldsContact(schoolId, od(), key);
       }
 
       // FEE-01-DEF-04: see paymentRefOk. Taken over only from a payment that
@@ -2106,9 +2118,9 @@ service cloud.firestore {
         allow get: if isActiveCaller() && callerSchoolId() == schoolId && callerRole() != 'PARENT';
         allow create, update: if isActiveCaller() && callerSchoolId() == schoolId
           && nd().keys().hasOnly(['schoolId', 'branchId', 'paymentId', 'createdAt', 'createdBy'])
-          && nd().createdBy == request.auth.uid
+          && nd().createdBy == me()
           && paymentHoldsRef(schoolId, nd(), key)
-          && (resource == null || !paymentHoldsRef(schoolId, resource.data, key));
+          && (resource == null || !paymentHoldsRef(schoolId, od(), key));
       }
 
       match /branchAccessAudit/{eventId} {
@@ -2123,8 +2135,8 @@ service cloud.firestore {
           && nd().keys().hasOnly(['schoolId', 'studentId', 'studentName', 'fromBranchId', 'toBranchId',
                'fromAdmissionNumber', 'toAdmissionNumber', 'reason', 'effectiveDate', 'createdAt', 'createdBy'])
           && nd().schoolId == schoolId
-          && nd().createdAt == request.time
-          && nd().createdBy == request.auth.uid
+          && nd().createdAt == now()
+          && nd().createdBy == me()
           && nd().fromBranchId is string && nd().toBranchId is string
           && nd().fromBranchId != nd().toBranchId
           && nd().studentId is string
@@ -2207,8 +2219,8 @@ service cloud.firestore {
             match /classSubjects/{subjectId} {
               allow read: if canViewAcademicSetup(schoolId, branchId);
               allow create: if canManageAcademicSetup(schoolId, branchId)
-                && nd().createdAt == request.time
-                && nd().createdBy == request.auth.uid
+                && nd().createdAt == now()
+                && nd().createdBy == me()
                 && newInTenant(schoolId, branchId)
                 && nd().academicYearId == academicYearId
                 && nd().classId == classId;
@@ -2239,8 +2251,8 @@ service cloud.firestore {
             || (settingId == 'workingDays' && parentInBranch(schoolId, branchId));
           allow create, update: if canManageAcademicSetup(schoolId, branchId)
             && newInTenant(schoolId, branchId)
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid
+            && nd().updatedAt == now()
+            && nd().updatedBy == me()
             && (settingId != 'workingDays' || validWorkingDays(nd()));
         }
 
@@ -2256,20 +2268,20 @@ service cloud.firestore {
           allow read: if canManageStudentData(schoolId, branchId);
           allow create: if canManageStudentData(schoolId, branchId)
             && newInTenant(schoolId, branchId)
-            && nd().createdAt == request.time
-            && nd().createdBy == request.auth.uid
+            && nd().createdAt == now()
+            && nd().createdBy == me()
             && nd().studentId is string
             && existsAfter(studentDocPath(schoolId, branchId, nd().studentId))
             && admissionKey(getAfter(studentDocPath(schoolId, branchId, nd().studentId)).data) == keyId;
           allow delete: if canManageStudentData(schoolId, branchId)
-            && (!existsAfter(studentDocPath(schoolId, branchId, resource.data.studentId))
-              || admissionKey(getAfter(studentDocPath(schoolId, branchId, resource.data.studentId)).data) != keyId);
+            && (!existsAfter(studentDocPath(schoolId, branchId, od().studentId))
+              || admissionKey(getAfter(studentDocPath(schoolId, branchId, od().studentId)).data) != keyId);
         }
 
         match /students/{studentId} {
           allow read: if canViewStudentData(schoolId, branchId) || canAccessAsParent(schoolId, branchId, studentId)
-            || teacherHasSection(schoolId, branchId, resource.data.currentClassId, resource.data.currentSectionId)
-            || teacherHasAnyOf(schoolId, branchId, resource.data.get('extraSectionKeys', null));
+            || teacherHasSection(schoolId, branchId, od().currentClassId, od().currentSectionId)
+            || teacherHasAnyOf(schoolId, branchId, od().get('extraSectionKeys', null));
 
           allow create: if studentMgrCreate(schoolId, branchId)
             && admissionReserved(schoolId, branchId, studentId)
@@ -2281,21 +2293,21 @@ service cloud.firestore {
                 || ageBandOk(schoolId, branchId, nd()));
 
           allow update: if studentMgrUpdate(schoolId, branchId)
-            && (!nd().diff(resource.data).affectedKeys().hasAny(['transferredTo'])
-                || transferSourceOk(schoolId, branchId, studentId, resource.data, nd()))
+            && (!nd().diff(od()).affectedKeys().hasAny(['transferredTo'])
+                || transferSourceOk(schoolId, branchId, studentId, od(), nd()))
             // A student who has been moved to another branch stays TRANSFERRED here.
-            && (!('transferredTo' in resource.data) || nd().status == 'TRANSFERRED')
+            && (!('transferredTo' in od()) || nd().status == 'TRANSFERRED')
             // A changed admission number must be reserved by this student (a
             // student that predates reservations may keep its number as is).
-            && (nd().get('admissionNumber', null) == resource.data.get('admissionNumber', null)
+            && (nd().get('admissionNumber', null) == od().get('admissionNumber', null)
                 || admissionReserved(schoolId, branchId, studentId))
-            && (nd().get('dateOfBirth', null) == resource.data.get('dateOfBirth', null) || dobPossible(nd()))
-            && (nd().get('postalCode', null) == resource.data.get('postalCode', null) || postalOk(schoolId, nd()))
+            && (nd().get('dateOfBirth', null) == od().get('dateOfBirth', null) || dobPossible(nd()))
+            && (nd().get('postalCode', null) == od().get('postalCode', null) || postalOk(schoolId, nd()))
             // Status and the class placement change only through the
             // changeStudentStatus / transferStudentPlacement callables
             // (STU-01-DEF-06, DEF-05), or with a move to another branch.
-            && (!nd().diff(resource.data).affectedKeys().hasAny(['status', 'statusChangeReason', 'statusChangeDate', 'statusChangeNotes'])
-                || ('transferredTo' in nd() && !('transferredTo' in resource.data)))
+            && (!nd().diff(od()).affectedKeys().hasAny(['status', 'statusChangeReason', 'statusChangeDate', 'statusChangeNotes'])
+                || ('transferredTo' in nd() && !('transferredTo' in od())))
             && changedOnly([
               'transferredTo',
               'admissionNumber', 'studentCode', 'firstName', 'middleName', 'lastName',
@@ -2322,7 +2334,7 @@ service cloud.firestore {
               && (nd().get('kind', null) == 'EXTRA' || !exists(studentPath(schoolId, branchId, studentId)));
             allow update: if studentMgrUpdate(schoolId, branchId)
               && changedOnly(['status', 'endDate', 'rollNumber', 'updatedAt', 'updatedBy'])
-              && (resource.data.get('kind', null) == 'EXTRA'
+              && (od().get('kind', null) == 'EXTRA'
                   || getAfter(studentPath(schoolId, branchId, studentId)).data.get('transferredTo', null) != null);
           }
 
@@ -2346,7 +2358,7 @@ service cloud.firestore {
         // Written only by Cloud Functions; a teacher may read their own, an
         // administrator may read any (support / "Check access").
         match /teacherAccess/{uid} {
-          allow read: if request.auth.uid == uid || canManageStaff(schoolId, branchId);
+          allow read: if me() == uid || canManageStaff(schoolId, branchId);
         }
 
         // ---- parentAccess/{parentId} (Milestone 12A) --------------------
@@ -2361,8 +2373,8 @@ service cloud.firestore {
             && nd().parentId == parentId
             && nd().classKeys is list && nd().classKeys.size() <= 100
             && nd().sectionKeys is list && nd().sectionKeys.size() <= 200
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid;
+            && nd().updatedAt == now()
+            && nd().updatedBy == me();
         }
 
         // ---- parents/{parentId} (Milestone 3) ---------------------------
@@ -2395,11 +2407,11 @@ service cloud.firestore {
               'addressLine1', 'addressLine2', 'city', 'state', 'country', 'postalCode',
               'status', 'linkedUserId', 'updatedAt', 'updatedBy',
             ])
-            && (nd().get('email', null) == resource.data.get('email', null)
-              || (parentEmailReserved(schoolId, parentId) && !signInLocked(resource.data)))
+            && (nd().get('email', null) == od().get('email', null)
+              || (parentEmailReserved(schoolId, parentId) && !signInLocked(od())))
             // A login link is never removed or moved from the app.
-            && (resource.data.get('linkedUserId', null) == null
-              || nd().get('linkedUserId', null) == resource.data.linkedUserId);
+            && (od().get('linkedUserId', null) == null
+              || nd().get('linkedUserId', null) == od().linkedUserId);
 
         }
 
@@ -2435,18 +2447,18 @@ service cloud.firestore {
           allow read: if canManageStaff(schoolId, branchId);
           allow create: if canManageStaff(schoolId, branchId)
             && newInTenant(schoolId, branchId)
-            && nd().createdAt == request.time
-            && nd().createdBy == request.auth.uid
+            && nd().createdAt == now()
+            && nd().createdBy == me()
             && nd().staffId is string
             && existsAfter(staffPath(schoolId, branchId, nd().staffId))
             && getAfter(staffPath(schoolId, branchId, nd().staffId)).data.employeeCodeLower == codeId;
           allow delete: if canManageStaff(schoolId, branchId)
-            && (!existsAfter(staffPath(schoolId, branchId, resource.data.staffId))
-              || getAfter(staffPath(schoolId, branchId, resource.data.staffId)).data.employeeCodeLower != codeId);
+            && (!existsAfter(staffPath(schoolId, branchId, od().staffId))
+              || getAfter(staffPath(schoolId, branchId, od().staffId)).data.employeeCodeLower != codeId);
         }
 
         match /staff/{staffId} {
-          allow read: if canViewStaff(schoolId, branchId) || isOwnStaffRecord(schoolId, branchId, resource.data);
+          allow read: if canViewStaff(schoolId, branchId) || isOwnStaffRecord(schoolId, branchId, od());
 
           allow create: if staffMgrCreate(schoolId, branchId)
             && nd().status == 'ACTIVE'
@@ -2474,23 +2486,23 @@ service cloud.firestore {
               'updatedAt', 'updatedBy',
             ])
             // Resigned / terminated / retired are final.
-            && (nd().status == resource.data.status || !isTerminalStaffStatus(resource.data.status))
+            && (nd().status == od().status || !isTerminalStaffStatus(od().status))
             // A changed employee code must arrive with its new reservation.
-            && (nd().employeeCodeLower == resource.data.employeeCodeLower || (
+            && (nd().employeeCodeLower == od().employeeCodeLower || (
               nd().employeeCode.matches('^[A-Za-z0-9_-]{2,20}$')
               && nd().employeeCodeLower == nd().employeeCode.lower()
               && existsAfter(staffCodePath(schoolId, branchId, nd().employeeCodeLower))
               && getAfter(staffCodePath(schoolId, branchId, nd().employeeCodeLower)).data.staffId == staffId))
-            && (nd().departmentId == resource.data.departmentId
+            && (nd().departmentId == od().departmentId
               || isActiveConfigEntry(departmentPath(schoolId, branchId, nd().departmentId)))
-            && (nd().designationId == resource.data.designationId
+            && (nd().designationId == od().designationId
               || isActiveConfigEntry(designationPath(schoolId, branchId, nd().designationId)))
             // A linked application account must exist in this same school.
-            && (nd().userId == resource.data.userId || nd().userId == null
+            && (nd().userId == od().userId || nd().userId == null
               || get(userPath(nd().userId)).data.schoolId == schoolId)
-            && (nd().dateOfBirth == resource.data.dateOfBirth && nd().joiningDate == resource.data.joiningDate
+            && (nd().dateOfBirth == od().dateOfBirth && nd().joiningDate == od().joiningDate
               || staffDatesOk(nd()))
-            && (nd().status != 'ACTIVE' || staffContactsOk(schoolId, staffId, nd(), resource.data));
+            && (nd().status != 'ACTIVE' || staffContactsOk(schoolId, staffId, nd(), od()));
 
 
           // Metadata only — the files live in Storage. Sensitive (ID
@@ -2524,8 +2536,8 @@ service cloud.firestore {
           // private (see /staff).
           allow read: if canViewStaff(schoolId, branchId) || (
             callerWorksInBranch(schoolId, branchId)
-              && (resource.data.status == 'ACTIVE' && callerRoleIn(branchId) == 'TEACHER'
-                  || get(staffPath(schoolId, branchId, resource.data.teacherStaffId)).data.userId == request.auth.uid)
+              && (od().status == 'ACTIVE' && callerRoleIn(branchId) == 'TEACHER'
+                  || get(staffPath(schoolId, branchId, od().teacherStaffId)).data.userId == me())
           );
 
           // Every reference is verified here — the client's IDs are not
@@ -2556,10 +2568,10 @@ service cloud.firestore {
           // same batch.
           allow update: if staffMgrUpdate(schoolId, branchId)
             && changedOnly(['status', 'endDate', 'updatedAt', 'updatedBy'])
-            && resource.data.status == 'ACTIVE'
+            && od().status == 'ACTIVE'
             && nd().status == 'ENDED'
             && nd().endDate is timestamp
-            && !existsAfter(slotPath(schoolId, branchId, slotKeyOf(resource.data)));
+            && !existsAfter(slotPath(schoolId, branchId, slotKeyOf(od())));
 
         }
 
@@ -2571,14 +2583,14 @@ service cloud.firestore {
           allow read: if canManageStaff(schoolId, branchId);
           allow create: if canManageStaff(schoolId, branchId)
             && newInTenant(schoolId, branchId)
-            && nd().createdAt == request.time
-            && nd().createdBy == request.auth.uid
+            && nd().createdAt == now()
+            && nd().createdBy == me()
             && nd().assignmentId is string
             && existsAfter(assignmentPath(schoolId, branchId, nd().assignmentId))
             && slotKeyOf(getAfter(assignmentPath(schoolId, branchId, nd().assignmentId)).data) == slotKey;
           allow delete: if canManageStaff(schoolId, branchId)
-            && existsAfter(assignmentPath(schoolId, branchId, resource.data.assignmentId))
-            && getAfter(assignmentPath(schoolId, branchId, resource.data.assignmentId)).data.status == 'ENDED';
+            && existsAfter(assignmentPath(schoolId, branchId, od().assignmentId))
+            && getAfter(assignmentPath(schoolId, branchId, od().assignmentId)).data.status == 'ENDED';
         }
 
         // ---- Attendance (Milestone 5) ----------------------------------------
@@ -2591,7 +2603,7 @@ service cloud.firestore {
           // app reads it with get(): judge a missing one by the section its
           // id names (dateKey__year__class__section), as the create rule does.
           allow read: if canMarkStudentAttendance(schoolId, branchId,
-            resource != null ? resource.data : sessionKeyData(sessionId));
+            resource != null ? od() : sessionKeyData(sessionId));
 
           allow create: if validCreateAudit()
             && newInTenant(schoolId, branchId)
@@ -2608,8 +2620,8 @@ service cloud.firestore {
           // re-opened) by a manager.
           allow update: if validUpdateAudit()
             && dayUpdateOk()
-            && canMarkStudentAttendance(schoolId, branchId, resource.data)
-            && (resource.data.status != 'FINALIZED' || canManageAttendance(schoolId, branchId));
+            && canMarkStudentAttendance(schoolId, branchId, od())
+            && (od().status != 'FINALIZED' || canManageAttendance(schoolId, branchId));
 
         }
 
@@ -2620,8 +2632,8 @@ service cloud.firestore {
           // A teacher may also GET a record that does not exist yet (the save
           // transaction reads before it creates); nothing is disclosed.
           allow read: if (resource == null && callerIsInBranchAs(schoolId, branchId, 'TEACHER'))
-            || canMarkStudentAttendance(schoolId, branchId, resource.data)
-            || canAccessAsParent(schoolId, branchId, resource.data.studentId);
+            || canMarkStudentAttendance(schoolId, branchId, od())
+            || canAccessAsParent(schoolId, branchId, od().studentId);
 
           // The id is date + student, so there is exactly one record per
           // student per date; a second create is an update (below).
@@ -2647,22 +2659,22 @@ service cloud.firestore {
             && validAttendanceStatus(nd().status)
             && revisionNext()
             && validRemarks(nd())
-            && canMarkStudentAttendance(schoolId, branchId, resource.data)
-            && (!isFinalizedDay(attendanceSessionPath(schoolId, branchId, attendanceSessionKey(resource.data)))
+            && canMarkStudentAttendance(schoolId, branchId, od())
+            && (!isFinalizedDay(attendanceSessionPath(schoolId, branchId, attendanceSessionKey(od())))
               || (canManageAttendance(schoolId, branchId) && validChangeReason(nd())));
 
 
           // Immutable audit trail, one entry per revision.
           match /history/{revisionId} {
-            allow read: if canMarkStudentAttendance(schoolId, branchId, resource.data);
+            allow read: if canMarkStudentAttendance(schoolId, branchId, od());
             allow create: if newInTenant(schoolId, branchId)
               && nd().dateKey + '_' + nd().studentId == attendanceId
               && nd().revision is int
               && revisionId == string(nd().revision)
               && validAttendanceStatus(nd().newStatus)
-              && nd().changedBy == request.auth.uid
+              && nd().changedBy == me()
               && actorSnapshotOk(nd(), 'changedBy')
-              && nd().changedAt == request.time
+              && nd().changedAt == now()
               && canMarkStudentAttendance(schoolId, branchId, nd());
           }
         }
@@ -2686,7 +2698,7 @@ service cloud.firestore {
         match /staffAttendance/{attendanceId} {
           allow read: if canViewStaff(schoolId, branchId) || (
             callerWorksInBranch(schoolId, branchId)
-              && get(staffPath(schoolId, branchId, resource.data.staffId)).data.userId == request.auth.uid
+              && get(staffPath(schoolId, branchId, od().staffId)).data.userId == me()
           );
 
           allow create: if canManageAttendance(schoolId, branchId) && validCreateAudit()
@@ -2705,7 +2717,7 @@ service cloud.firestore {
             && validAttendanceStatus(nd().status)
             && revisionNext()
             && validRemarks(nd())
-            && (!isFinalizedDay(staffAttendanceDayPath(schoolId, branchId, resource.data.dateKey))
+            && (!isFinalizedDay(staffAttendanceDayPath(schoolId, branchId, od().dateKey))
               || validChangeReason(nd()));
 
 
@@ -2717,9 +2729,9 @@ service cloud.firestore {
               && nd().revision is int
               && revisionId == string(nd().revision)
               && validAttendanceStatus(nd().newStatus)
-              && nd().changedBy == request.auth.uid
+              && nd().changedBy == me()
               && actorSnapshotOk(nd(), 'changedBy')
-              && nd().changedAt == request.time;
+              && nd().changedAt == now();
           }
         }
 
@@ -2756,7 +2768,7 @@ service cloud.firestore {
 
         // Id = studentId__structureId: a fee head is assigned to a student once.
         match /studentFeeAssignments/{assignmentId} {
-          allow read: if canFeeStaff(schoolId, branchId) || canAccessAsParent(schoolId, branchId, resource.data.studentId);
+          allow read: if canFeeStaff(schoolId, branchId) || canAccessAsParent(schoolId, branchId, od().studentId);
           allow create: if canFeeStaff(schoolId, branchId) && validCreateAudit()
             && newInTenant(schoolId, branchId)
             && assignmentId == nd().studentId + '__' + nd().structureId
@@ -2771,7 +2783,7 @@ service cloud.firestore {
                 && isPositiveMinor(nd().concessionValue)
                 && (nd().concessionType == 'FIXED' || nd().concessionValue <= 10000)
                 && validFeeReason(nd().concessionReason)
-                && nd().concessionApprovedBy == request.auth.uid));
+                && nd().concessionApprovedBy == me()));
           // Cancelling / re-activating a fee and changing its concession are
           // the setFeeAssignmentStatus / setFeeConcession callables (a reason,
           // an audit entry, no cancel while an issued invoice is unpaid;
@@ -2787,13 +2799,13 @@ service cloud.firestore {
           allow create: if canFeeStaff(schoolId, branchId)
             && newInTenant(schoolId, branchId)
             && nd().last is int && nd().last >= 1 && nd().last <= 1000
-            && nd().updatedBy == request.auth.uid;
+            && nd().updatedBy == me();
           allow update: if canFeeStaff(schoolId, branchId)
             && changedOnly(['last', 'updatedAt', 'updatedBy'])
             && nd().last is int
-            && nd().last > resource.data.last
-            && nd().last <= resource.data.last + 1000
-            && nd().updatedBy == request.auth.uid;
+            && nd().last > od().last
+            && nd().last <= od().last + 1000
+            && nd().updatedBy == me();
         }
 
         match /invoiceNumbers/{number} {
@@ -2821,7 +2833,7 @@ service cloud.firestore {
         // student, period) is immutable; only the derived money fields move,
         // each only together with the record that justifies it.
         match /invoices/{invoiceId} {
-          allow read: if canFeeStaff(schoolId, branchId) || canAccessAsParent(schoolId, branchId, resource.data.studentId);
+          allow read: if canFeeStaff(schoolId, branchId) || canAccessAsParent(schoolId, branchId, od().studentId);
 
           allow create: if canFeeStaff(schoolId, branchId) && validCreateAudit()
             && newInTenant(schoolId, branchId)
@@ -2842,7 +2854,7 @@ service cloud.firestore {
             && get(feeDoc(schoolId, branchId, 'students', nd().studentId)).data.status == 'ACTIVE';
 
           allow update: if validUpdateAudit()
-            && resource.data.status != 'VOID'
+            && od().status != 'VOID'
             && (
               // a payment recorded in this same commit
               (nd().lastEventType == 'PAYMENT' && canFeeStaff(schoolId, branchId)
@@ -2851,11 +2863,11 @@ service cloud.firestore {
                 && existsAfter(feeDoc(schoolId, branchId, 'payments', nd().lastEventId))
                 && getAfter(feeDoc(schoolId, branchId, 'payments', nd().lastEventId)).data.invoiceId == invoiceId
                 && getAfter(feeDoc(schoolId, branchId, 'payments', nd().lastEventId)).data.status == 'ACTIVE'
-                && getAfter(feeDoc(schoolId, branchId, 'payments', nd().lastEventId)).data.amountMinor <= resource.data.balanceMinor
-                && nd().paidMinor == resource.data.paidMinor
+                && getAfter(feeDoc(schoolId, branchId, 'payments', nd().lastEventId)).data.amountMinor <= od().balanceMinor
+                && nd().paidMinor == od().paidMinor
                   + getAfter(feeDoc(schoolId, branchId, 'payments', nd().lastEventId)).data.amountMinor
-                && nd().balanceMinor == resource.data.payableMinor - resource.data.waivedMinor - nd().paidMinor
-                && nd().status == invoiceStatusFor(resource.data.payableMinor, resource.data.waivedMinor, nd().paidMinor))
+                && nd().balanceMinor == od().payableMinor - od().waivedMinor - nd().paidMinor
+                && nd().status == invoiceStatusFor(od().payableMinor, od().waivedMinor, nd().paidMinor))
               ||
               // a payment reversed / refunded in this same commit
               (nd().lastEventType == 'REVERSAL' && canFeeAdmin(schoolId, branchId)
@@ -2863,11 +2875,11 @@ service cloud.firestore {
                 && !exists(feeDoc(schoolId, branchId, 'paymentReversals', nd().lastEventId))
                 && existsAfter(feeDoc(schoolId, branchId, 'paymentReversals', nd().lastEventId))
                 && getAfter(feeDoc(schoolId, branchId, 'paymentReversals', nd().lastEventId)).data.invoiceId == invoiceId
-                && nd().paidMinor == resource.data.paidMinor
+                && nd().paidMinor == od().paidMinor
                   - getAfter(feeDoc(schoolId, branchId, 'paymentReversals', nd().lastEventId)).data.amountMinor
                 && nd().paidMinor >= 0
-                && nd().balanceMinor == resource.data.payableMinor - resource.data.waivedMinor - nd().paidMinor
-                && nd().status == invoiceStatusFor(resource.data.payableMinor, resource.data.waivedMinor, nd().paidMinor))
+                && nd().balanceMinor == od().payableMinor - od().waivedMinor - nd().paidMinor
+                && nd().status == invoiceStatusFor(od().payableMinor, od().waivedMinor, nd().paidMinor))
               ||
               // an approved waiver recorded in this same commit
               (nd().lastEventType == 'WAIVER' && canFeeAdmin(schoolId, branchId)
@@ -2875,19 +2887,19 @@ service cloud.firestore {
                 && !exists(feeDoc(schoolId, branchId, 'invoiceWaivers', nd().lastEventId))
                 && existsAfter(feeDoc(schoolId, branchId, 'invoiceWaivers', nd().lastEventId))
                 && getAfter(feeDoc(schoolId, branchId, 'invoiceWaivers', nd().lastEventId)).data.invoiceId == invoiceId
-                && getAfter(feeDoc(schoolId, branchId, 'invoiceWaivers', nd().lastEventId)).data.amountMinor <= resource.data.balanceMinor
-                && nd().waivedMinor == resource.data.waivedMinor
+                && getAfter(feeDoc(schoolId, branchId, 'invoiceWaivers', nd().lastEventId)).data.amountMinor <= od().balanceMinor
+                && nd().waivedMinor == od().waivedMinor
                   + getAfter(feeDoc(schoolId, branchId, 'invoiceWaivers', nd().lastEventId)).data.amountMinor
-                && nd().balanceMinor == resource.data.payableMinor - nd().waivedMinor - resource.data.paidMinor
-                && nd().status == invoiceStatusFor(resource.data.payableMinor, nd().waivedMinor, resource.data.paidMinor))
+                && nd().balanceMinor == od().payableMinor - nd().waivedMinor - od().paidMinor
+                && nd().status == invoiceStatusFor(od().payableMinor, nd().waivedMinor, od().paidMinor))
               ||
               // voided — only when nothing is paid
               (nd().lastEventType == 'VOID' && canFeeAdmin(schoolId, branchId)
                 && changedOnly(['status', 'voidReason', 'voidedAt', 'voidedBy', 'lastEventType', 'lastEventId', 'updatedAt', 'updatedBy'])
-                && resource.data.paidMinor == 0
+                && od().paidMinor == 0
                 && nd().status == 'VOID'
-                && nd().voidedBy == request.auth.uid
-                && nd().voidedAt == request.time
+                && nd().voidedBy == me()
+                && nd().voidedAt == now()
                 && validFeeReason(nd().voidReason))
             );
         }
@@ -2901,18 +2913,18 @@ service cloud.firestore {
             && nd().assignmentId is string
             && chargeId.matches('^' + nd().assignmentId + '__.+$');
           allow delete: if canFeeAdmin(schoolId, branchId)
-            && getAfter(feeDoc(schoolId, branchId, 'invoices', resource.data.invoiceId)).data.status == 'VOID';
+            && getAfter(feeDoc(schoolId, branchId, 'invoices', od().invoiceId)).data.status == 'VOID';
         }
 
         // The id IS the idempotency key: a retried submission addresses the
         // same document and cannot add a second payment.
         match /payments/{paymentId} {
-          allow read: if canFeeStaff(schoolId, branchId) || canAccessAsParent(schoolId, branchId, resource.data.studentId);
+          allow read: if canFeeStaff(schoolId, branchId) || canAccessAsParent(schoolId, branchId, od().studentId);
 
           allow create: if canFeeStaff(schoolId, branchId)
-            && nd().createdAt == request.time
-            && nd().createdBy == request.auth.uid
-            && nd().collectedBy == request.auth.uid
+            && nd().createdAt == now()
+            && nd().createdBy == me()
+            && nd().collectedBy == me()
             && newInTenant(schoolId, branchId)
             && nd().status == 'ACTIVE'
             && isPositiveMinor(nd().amountMinor)
@@ -2939,20 +2951,20 @@ service cloud.firestore {
           // together with its reversal record.
           allow update: if canFeeAdmin(schoolId, branchId) && validUpdateAudit()
             && changedOnly(['status', 'updatedAt', 'updatedBy'])
-            && resource.data.status == 'ACTIVE'
+            && od().status == 'ACTIVE'
             && nd().status == 'REVERSED'
             && existsAfter(feeDoc(schoolId, branchId, 'paymentReversals', paymentId))
             // ...and the invoice gives the money back in the same commit, so a
             // reversed payment can never keep counting as paid.
-            && getAfter(feeDoc(schoolId, branchId, 'invoices', resource.data.invoiceId)).data.lastEventType == 'REVERSAL'
-            && getAfter(feeDoc(schoolId, branchId, 'invoices', resource.data.invoiceId)).data.lastEventId == paymentId;
+            && getAfter(feeDoc(schoolId, branchId, 'invoices', od().invoiceId)).data.lastEventType == 'REVERSAL'
+            && getAfter(feeDoc(schoolId, branchId, 'invoices', od().invoiceId)).data.lastEventId == paymentId;
         }
 
         match /receipts/{receiptId} {
-          allow read: if canFeeStaff(schoolId, branchId) || canAccessAsParent(schoolId, branchId, resource.data.studentId);
+          allow read: if canFeeStaff(schoolId, branchId) || canAccessAsParent(schoolId, branchId, od().studentId);
           allow create: if canFeeStaff(schoolId, branchId)
-            && nd().createdAt == request.time
-            && nd().createdBy == request.auth.uid
+            && nd().createdAt == now()
+            && nd().createdBy == me()
             && newInTenant(schoolId, branchId)
             && nd().paymentId == receiptId
             && nd().status == 'ACTIVE'
@@ -2961,7 +2973,7 @@ service cloud.firestore {
             && getAfter(feeDoc(schoolId, branchId, 'receiptNumbers', nd().receiptNumber)).data.numberSeq == nd().numberSeq;
           allow update: if canFeeAdmin(schoolId, branchId) && validUpdateAudit()
             && changedOnly(['status', 'updatedAt', 'updatedBy'])
-            && resource.data.status == 'ACTIVE'
+            && od().status == 'ACTIVE'
             && nd().status == 'REVERSED'
             && existsAfter(feeDoc(schoolId, branchId, 'paymentReversals', receiptId));
         }
@@ -2970,8 +2982,8 @@ service cloud.firestore {
         match /paymentReversals/{paymentId} {
           allow read: if canFeeStaff(schoolId, branchId);
           allow create: if canFeeAdmin(schoolId, branchId)
-            && nd().createdAt == request.time
-            && nd().reversedBy == request.auth.uid
+            && nd().createdAt == now()
+            && nd().reversedBy == me()
             && newInTenant(schoolId, branchId)
             && nd().kind in ['REVERSAL', 'REFUND']
             && validFeeReason(nd().reason)
@@ -2985,8 +2997,8 @@ service cloud.firestore {
         match /invoiceWaivers/{waiverId} {
           allow read: if canFeeStaff(schoolId, branchId);
           allow create: if canFeeAdmin(schoolId, branchId)
-            && nd().createdAt == request.time
-            && nd().approvedBy == request.auth.uid
+            && nd().createdAt == now()
+            && nd().approvedBy == me()
             && newInTenant(schoolId, branchId)
             && isPositiveMinor(nd().amountMinor)
             && validFeeReason(nd().reason);
@@ -2997,8 +3009,8 @@ service cloud.firestore {
         match /financialAuditLogs/{logId} {
           allow read: if canFeeAdmin(schoolId, branchId);
           allow create: if canFeeStaff(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && newInTenant(schoolId, branchId)
             && nd().type is string;
         }
@@ -3009,7 +3021,7 @@ service cloud.firestore {
           allow create, update: if canReviewLeave(schoolId, branchId) && settingId == 'policy'
             && newInTenant(schoolId, branchId)
             && nd().allowAdminOnBehalf is bool
-            && nd().updatedBy == request.auth.uid;
+            && nd().updatedBy == me();
         }
 
         // Leave types are configuration every signed-in member of the school
@@ -3028,24 +3040,24 @@ service cloud.firestore {
             && nd().payType in ['PAID', 'UNPAID', 'NA']
             && validLeaveTypeTerms(nd());
           allow update: if canReviewLeave(schoolId, branchId) && validUpdateAudit()
-            && nd().schoolId == resource.data.schoolId
-            && nd().branchId == resource.data.branchId
-            && nd().kind == resource.data.kind
-            && nd().code == resource.data.code
+            && nd().schoolId == od().schoolId
+            && nd().branchId == od().branchId
+            && nd().kind == od().kind
+            && nd().code == od().code
             && validLeaveTypeTerms(nd());
         }
 
         match /leaveApplications/{applicationId} {
           allow read: if canReviewLeave(schoolId, branchId)
-            || resource.data.applicantUserId == request.auth.uid
+            || od().applicantUserId == me()
             || leaveSubjectVisible(schoolId, branchId);
 
           allow create: if isActiveCaller()
-            && nd().applicantUserId == request.auth.uid
-            && nd().createdBy == request.auth.uid
-            && nd().updatedBy == request.auth.uid
-            && nd().createdAt == request.time
-            && nd().updatedAt == request.time
+            && nd().applicantUserId == me()
+            && nd().createdBy == me()
+            && nd().updatedBy == me()
+            && nd().createdAt == now()
+            && nd().updatedAt == now()
             && nd().status == 'PENDING'
             && nd().revision == 1
             && nd().lastEvent == 'SUBMIT'
@@ -3063,29 +3075,29 @@ service cloud.firestore {
             );
 
           allow update: if isActiveCaller()
-            && nd().schoolId == resource.data.schoolId
-            && nd().branchId == resource.data.branchId
-            && nd().subjectKind == resource.data.subjectKind
-            && nd().subjectId == resource.data.subjectId
-            && nd().applicantUserId == resource.data.applicantUserId
-            && nd().createdAt == resource.data.createdAt
-            && nd().createdBy == resource.data.createdBy
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid
+            && nd().schoolId == od().schoolId
+            && nd().branchId == od().branchId
+            && nd().subjectKind == od().subjectKind
+            && nd().subjectId == od().subjectId
+            && nd().applicantUserId == od().applicantUserId
+            && nd().createdAt == od().createdAt
+            && nd().createdBy == od().createdBy
+            && nd().updatedAt == now()
+            && nd().updatedBy == me()
             && revisionNext()
             && leaveHistoryMatches(schoolId, branchId, applicationId, nd().revision,
-                 resource.data.status, nd().status, nd().lastEvent)
+                 od().status, nd().status, nd().lastEvent)
             && (
               // The applicant withdraws a pending or returned application.
-              (resource.data.applicantUserId == request.auth.uid
-                && resource.data.status in ['PENDING', 'RETURNED']
+              (od().applicantUserId == me()
+                && od().status in ['PENDING', 'RETURNED']
                 && nd().status == 'WITHDRAWN'
                 && nd().lastEvent == 'WITHDRAW'
                 && changedOnly(['status', 'revision', 'lastEvent', 'updatedAt', 'updatedBy']))
               ||
               // The applicant corrects and resubmits a returned application.
-              (resource.data.applicantUserId == request.auth.uid
-                && resource.data.status == 'RETURNED'
+              (od().applicantUserId == me()
+                && od().status == 'RETURNED'
                 && nd().status == 'PENDING'
                 && nd().lastEvent == 'RESUBMIT'
                 && nd().decidedBy == null
@@ -3093,16 +3105,16 @@ service cloud.firestore {
               ||
               // A reviewer decides a pending application. Never their own.
               (canReviewLeave(schoolId, branchId)
-                && request.auth.uid != resource.data.applicantUserId
-                && (resource.data.subjectKind != 'STAFF'
-                  || leaveStaffUserId(schoolId, branchId, resource.data.subjectId) != request.auth.uid)
-                && resource.data.status == 'PENDING'
+                && me() != od().applicantUserId
+                && (od().subjectKind != 'STAFF'
+                  || leaveStaffUserId(schoolId, branchId, od().subjectId) != me())
+                && od().status == 'PENDING'
                 && nd().status in ['APPROVED', 'REJECTED', 'RETURNED']
                 && nd().lastEvent
                     == (nd().status == 'APPROVED' ? 'APPROVE'
                         : (nd().status == 'REJECTED' ? 'REJECT' : 'RETURN'))
-                && nd().decidedBy == request.auth.uid
-                && nd().decidedAt == request.time
+                && nd().decidedBy == me()
+                && nd().decidedAt == now()
                 && (nd().status == 'APPROVED'
                     || (nd().decisionRemarks is string && nd().decisionRemarks.size() >= 3))
                 && changedOnly(['status', 'revision', 'lastEvent', 'decidedBy', 'decidedByName', 'decidedAt',
@@ -3111,29 +3123,29 @@ service cloud.firestore {
                 // leave, consumes the balance — in this same commit
                 && (nd().status != 'APPROVED'
                     || (existsAfter(leaveDoc(schoolId, branchId, 'leaveCalendar', applicationId))
-                        && (resource.data.balanceId == null
+                        && (od().balanceId == null
                             || (existsAfter(leaveDoc(schoolId, branchId, 'leaveLedger', applicationId + '__consume'))
                                 && getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', applicationId + '__consume')).data.units
-                                   == resource.data.units
-                                && getAfter(leaveDoc(schoolId, branchId, 'leaveBalances', resource.data.balanceId)).data.lastLedgerId
+                                   == od().units
+                                && getAfter(leaveDoc(schoolId, branchId, 'leaveBalances', od().balanceId)).data.lastLedgerId
                                    == applicationId + '__consume')))))
               ||
               // A reviewer cancels an APPROVED leave: calendar entry cancelled
               // and consumed leave restored in the same commit.
               (canReviewLeave(schoolId, branchId)
-                && request.auth.uid != resource.data.applicantUserId
-                && resource.data.status == 'APPROVED'
+                && me() != od().applicantUserId
+                && od().status == 'APPROVED'
                 && nd().status == 'CANCELLED'
                 && nd().lastEvent == 'CANCEL'
                 && nd().decisionRemarks is string && nd().decisionRemarks.size() >= 3
                 && changedOnly(['status', 'revision', 'lastEvent', 'decisionRemarks', 'decidedBy', 'decidedByName',
                                 'decidedAt', 'updatedAt', 'updatedBy'])
                 && getAfter(leaveDoc(schoolId, branchId, 'leaveCalendar', applicationId)).data.status == 'CANCELLED'
-                && (resource.data.balanceId == null
+                && (od().balanceId == null
                     || (existsAfter(leaveDoc(schoolId, branchId, 'leaveLedger', applicationId + '__restore'))
                         && getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', applicationId + '__restore')).data.units
-                           == resource.data.units
-                        && getAfter(leaveDoc(schoolId, branchId, 'leaveBalances', resource.data.balanceId)).data.lastLedgerId
+                           == od().units
+                        && getAfter(leaveDoc(schoolId, branchId, 'leaveBalances', od().balanceId)).data.lastLedgerId
                            == applicationId + '__restore')))
             );
         }
@@ -3142,12 +3154,12 @@ service cloud.firestore {
         // what, when, and why. `{applicationId}__{revision}`.
         match /leaveHistory/{entryId} {
           allow read: if canReviewLeave(schoolId, branchId)
-            || resource.data.applicantUserId == request.auth.uid
+            || od().applicantUserId == me()
             || leaveSubjectVisible(schoolId, branchId);
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && entryId == nd().applicationId + '__' + string(nd().revision)
             && existsAfter(leaveDoc(schoolId, branchId, 'leaveApplications', nd().applicationId))
             && getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', nd().applicationId)).data.revision
@@ -3159,9 +3171,9 @@ service cloud.firestore {
         // The minimal, non-sensitive public face of an approved leave.
         match /leaveCalendar/{applicationId} {
           allow read: if canReviewLeave(schoolId, branchId)
-            || (resource.data.subjectKind == 'STUDENT' && canViewStudentData(schoolId, branchId))
-            || (resource.data.subjectKind == 'STUDENT'
-              && teacherHasSection(schoolId, branchId, resource.data.get('classId', null), resource.data.get('sectionId', null)))
+            || (od().subjectKind == 'STUDENT' && canViewStudentData(schoolId, branchId))
+            || (od().subjectKind == 'STUDENT'
+              && teacherHasSection(schoolId, branchId, od().get('classId', null), od().get('sectionId', null)))
             || leaveSubjectVisible(schoolId, branchId);
           allow create: if canReviewLeave(schoolId, branchId)
             && newInTenant(schoolId, branchId)
@@ -3175,7 +3187,7 @@ service cloud.firestore {
                == nd().endDateKey;
           allow update: if canReviewLeave(schoolId, branchId)
             && changedOnly(['status'])
-            && resource.data.status == 'ACTIVE'
+            && od().status == 'ACTIVE'
             && nd().status == 'CANCELLED'
             && getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', applicationId)).data.status == 'CANCELLED';
         }
@@ -3184,22 +3196,22 @@ service cloud.firestore {
         // applications impossible even when two are submitted at once.
         match /leaveDayLocks/{lockId} {
           allow get: if (resource == null && isActiveCaller() && callerSchoolId() == schoolId)
-            || (resource != null && (resource.data.lockedBy == request.auth.uid || canReviewLeave(schoolId, branchId)));
+            || (resource != null && (od().lockedBy == me() || canReviewLeave(schoolId, branchId)));
           allow list: if canReviewLeave(schoolId, branchId);
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().lockedBy == request.auth.uid
+            && nd().lockedBy == me()
             && nd().applicationId is string
             && existsAfter(leaveDoc(schoolId, branchId, 'leaveApplications', nd().applicationId))
             && getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', nd().applicationId)).data.applicantUserId
-               == request.auth.uid
+               == me()
             && getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', nd().applicationId)).data.status
                in ['PENDING']
             && getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', nd().applicationId)).data.subjectId
                == nd().subjectId;
           // A lock is released only when its application stops holding days.
-          allow delete: if (resource.data.lockedBy == request.auth.uid || canReviewLeave(schoolId, branchId))
-            && getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', resource.data.applicationId)).data.status
+          allow delete: if (od().lockedBy == me() || canReviewLeave(schoolId, branchId))
+            && getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', od().applicationId)).data.status
                in ['WITHDRAWN', 'REJECTED', 'RETURNED', 'CANCELLED'];
         }
 
@@ -3207,7 +3219,7 @@ service cloud.firestore {
         // reviewers write it, only together with a ledger entry.
         match /leaveBalances/{balanceId} {
           allow read: if canReviewLeave(schoolId, branchId)
-            || isOwnLeaveStaff(schoolId, branchId, resource.data.staffId);
+            || isOwnLeaveStaff(schoolId, branchId, od().staffId);
           allow create: if canReviewLeave(schoolId, branchId) && validCreateAudit()
             && newInTenant(schoolId, branchId)
             && balanceId == nd().staffId + '__' + nd().typeId + '__'
@@ -3233,22 +3245,22 @@ service cloud.firestore {
             && getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', nd().lastLedgerId)).data.balanceId == balanceId
             && (
               (getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', nd().lastLedgerId)).data.entryType == 'CONSUME'
-                && nd().adjustmentUnits == resource.data.adjustmentUnits
-                && nd().consumedUnits == resource.data.consumedUnits
+                && nd().adjustmentUnits == od().adjustmentUnits
+                && nd().consumedUnits == od().consumedUnits
                    + getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', nd().lastLedgerId)).data.units
-                && (resource.data.exceedPolicy == 'WARN'
-                    || nd().consumedUnits <= resource.data.entitlementUnits
-                       + resource.data.carryForwardUnits + resource.data.adjustmentUnits))
+                && (od().exceedPolicy == 'WARN'
+                    || nd().consumedUnits <= od().entitlementUnits
+                       + od().carryForwardUnits + od().adjustmentUnits))
               ||
               (getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', nd().lastLedgerId)).data.entryType == 'RESTORE'
-                && nd().adjustmentUnits == resource.data.adjustmentUnits
-                && nd().consumedUnits == resource.data.consumedUnits
+                && nd().adjustmentUnits == od().adjustmentUnits
+                && nd().consumedUnits == od().consumedUnits
                    - getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', nd().lastLedgerId)).data.units
                 && nd().consumedUnits >= 0)
               ||
               (getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', nd().lastLedgerId)).data.entryType == 'ADJUSTMENT'
-                && nd().consumedUnits == resource.data.consumedUnits
-                && nd().adjustmentUnits == resource.data.adjustmentUnits
+                && nd().consumedUnits == od().consumedUnits
+                && nd().adjustmentUnits == od().adjustmentUnits
                    + getAfter(leaveDoc(schoolId, branchId, 'leaveLedger', nd().lastLedgerId)).data.units)
             );
         }
@@ -3257,11 +3269,11 @@ service cloud.firestore {
         // so a retried approval or cancellation cannot count twice.
         match /leaveLedger/{entryId} {
           allow read: if canReviewLeave(schoolId, branchId)
-            || isOwnLeaveStaff(schoolId, branchId, resource.data.staffId);
+            || isOwnLeaveStaff(schoolId, branchId, od().staffId);
           allow create: if canReviewLeave(schoolId, branchId)
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && nd().units is int
             && nd().entryType in ['CONSUME', 'RESTORE', 'ADJUSTMENT', 'CARRY_FORWARD']
             && nd().balanceId == nd().staffId + '__' + nd().typeId
@@ -3296,12 +3308,12 @@ service cloud.firestore {
         // fails the status precondition and writes nothing). The recipient may
         // only mark their own as read. 'REVIEWERS' notices are for any reviewer.
         match /notifications/{notificationId} {
-          allow read: if (resource.data.audience == 'USER' && resource.data.recipientUserId == request.auth.uid)
-            || (resource.data.audience == 'REVIEWERS' && canReviewLeave(schoolId, branchId));
+          allow read: if (od().audience == 'USER' && od().recipientUserId == me())
+            || (od().audience == 'REVIEWERS' && canReviewLeave(schoolId, branchId));
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().createdBy == request.auth.uid
-            && nd().createdAt == request.time
+            && nd().createdBy == me()
+            && nd().createdAt == now()
             && nd().audience in ['USER', 'REVIEWERS']
             && nd().type in ['LEAVE_SUBMITTED', 'LEAVE_APPROVED', 'LEAVE_REJECTED',
                  'LEAVE_RETURNED', 'LEAVE_WITHDRAWN', 'LEAVE_CANCELLED', 'LEAVE_BALANCE_ADJUSTED',
@@ -3317,7 +3329,7 @@ service cloud.firestore {
                 && existsAfter(ttDoc(schoolId, branchId, 'timetables', nd().timetableId))
                 && getAfter(ttDoc(schoolId, branchId, 'timetables', nd().timetableId)).data.status == 'PUBLISHED'
                 && getAfter(ttDoc(schoolId, branchId, 'timetables', nd().timetableId)).data.publishedBy
-                   == request.auth.uid
+                   == me()
                 && getAfter(ttDoc(schoolId, branchId, 'timetables', nd().timetableId)).data.revision
                    == nd().revision)
               ||
@@ -3333,7 +3345,7 @@ service cloud.firestore {
                       getAfter(ttDoc(schoolId, branchId, 'substitutions', nd().substitutionId)).data.lastEvent]
                    == nd().type
                 && getAfter(ttDoc(schoolId, branchId, 'substitutions', nd().substitutionId)).data.updatedBy
-                   == request.auth.uid)
+                   == me())
               ||
               (nd().type in ['LEAVE_SUBMITTED', 'LEAVE_APPROVED', 'LEAVE_REJECTED',
                    'LEAVE_RETURNED', 'LEAVE_WITHDRAWN', 'LEAVE_CANCELLED']
@@ -3348,12 +3360,12 @@ service cloud.firestore {
                 // ...and is written by a party to it: the applicant (their own
                 // submit/withdraw) or a reviewer (a decision).
                 && (getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', nd().applicationId)).data.updatedBy
-                      == request.auth.uid)
+                      == me())
                 && (nd().audience == 'REVIEWERS'
                     || nd().recipientUserId
                        == getAfter(leaveDoc(schoolId, branchId, 'leaveApplications', nd().applicationId)).data.applicantUserId))
             );
-          allow update: if resource.data.audience == 'USER' && resource.data.recipientUserId == request.auth.uid
+          allow update: if od().audience == 'USER' && od().recipientUserId == me()
             && changedOnly(['readAt']);
         }
 
@@ -3367,8 +3379,8 @@ service cloud.firestore {
           allow create: if isActiveCaller()
             && nd().type in ['HOMEWORK_RETURNED', 'HOMEWORK_GRADED']
             && newInTenant(schoolId, branchId)
-            && nd().createdBy == request.auth.uid
-            && nd().createdAt == request.time
+            && nd().createdBy == me()
+            && nd().createdAt == now()
             && nd().audience == 'USER'
             && homeworkNotificationOk(schoolId, branchId, nd());
         }
@@ -3384,9 +3396,9 @@ service cloud.firestore {
             && nd().slots.size() >= 1 && nd().slots.size() <= 20
             && nd().status in ['ACTIVE', 'INACTIVE'];
           allow update: if canManageTimetable(schoolId, branchId) && validUpdateAudit()
-            && nd().schoolId == resource.data.schoolId
-            && nd().branchId == resource.data.branchId
-            && nd().academicYearId == resource.data.academicYearId
+            && nd().schoolId == od().schoolId
+            && nd().branchId == od().branchId
+            && nd().academicYearId == od().academicYearId
             && nd().slots is list
             && nd().slots.size() >= 1 && nd().slots.size() <= 20
             && nd().status in ['ACTIVE', 'INACTIVE'];
@@ -3398,11 +3410,11 @@ service cloud.firestore {
           allow create: if canManageTimetable(schoolId, branchId)
             && newInTenant(schoolId, branchId)
             && nd().last == 1
-            && nd().updatedBy == request.auth.uid;
+            && nd().updatedBy == me();
           allow update: if canManageTimetable(schoolId, branchId)
             && changedOnly(['last', 'updatedAt', 'updatedBy'])
-            && nd().last == resource.data.last + 1
-            && nd().updatedBy == request.auth.uid;
+            && nd().last == od().last + 1
+            && nd().updatedBy == me();
         }
 
         // The branch publication lock (see the helper comment above).
@@ -3411,16 +3423,16 @@ service cloud.firestore {
           allow create: if canManageTimetable(schoolId, branchId) && lockId == 'branch'
             && newInTenant(schoolId, branchId)
             && nd().publishSeq == 1
-            && nd().updatedBy == request.auth.uid;
+            && nd().updatedBy == me();
           allow update: if canManageTimetable(schoolId, branchId)
             && changedOnly(['publishSeq', 'updatedAt', 'updatedBy'])
-            && nd().publishSeq == resource.data.publishSeq + 1
-            && nd().updatedBy == request.auth.uid;
+            && nd().publishSeq == od().publishSeq + 1
+            && nd().updatedBy == me();
         }
 
         match /timetables/{timetableId} {
           allow read: if canManageTimetable(schoolId, branchId)
-            || (resource.data.status == 'PUBLISHED' && canReadSectionContent(schoolId, branchId, resource.data));
+            || (od().status == 'PUBLISHED' && canReadSectionContent(schoolId, branchId, od()));
 
           allow create: if canManageTimetable(schoolId, branchId) && validCreateAudit()
             && newInTenant(schoolId, branchId)
@@ -3455,17 +3467,17 @@ service cloud.firestore {
             && timetableHistoryOk(schoolId, branchId, timetableId, nd());
 
           allow update: if canManageTimetable(schoolId, branchId) && validUpdateAudit()
-            && nd().schoolId == resource.data.schoolId
-            && nd().branchId == resource.data.branchId
-            && nd().academicYearId == resource.data.academicYearId
-            && nd().classId == resource.data.classId
-            && nd().sectionId == resource.data.sectionId
-            && nd().version == resource.data.version
+            && nd().schoolId == od().schoolId
+            && nd().branchId == od().branchId
+            && nd().academicYearId == od().academicYearId
+            && nd().classId == od().classId
+            && nd().sectionId == od().sectionId
+            && nd().version == od().version
             && revisionNext()
             && timetableHistoryOk(schoolId, branchId, timetableId, nd())
             && (
               // edit a draft
-              (resource.data.status == 'DRAFT' && nd().status == 'DRAFT'
+              (od().status == 'DRAFT' && nd().status == 'DRAFT'
                 && nd().lastEvent == 'EDITED'
                 && changedOnly(['name', 'dayPeriodSets', 'effectiveFromKey', 'effectiveToKey', 'entryCount',
                                 'teacherIds', 'revision', 'lastEvent', 'updatedAt', 'updatedBy'])
@@ -3473,11 +3485,11 @@ service cloud.firestore {
                 && nd().dayPeriodSets is map && nd().dayPeriodSets.size() >= 1)
               ||
               // publish
-              (resource.data.status == 'DRAFT' && nd().status == 'PUBLISHED'
+              (od().status == 'DRAFT' && nd().status == 'PUBLISHED'
                 && nd().lastEvent == 'PUBLISHED'
-                && nd().publishedBy == request.auth.uid
-                && nd().publishedAt == request.time
-                && resource.data.entryCount >= 1
+                && nd().publishedBy == me()
+                && nd().publishedAt == now()
+                && od().entryCount >= 1
                 && changedOnly(['status', 'revision', 'lastEvent', 'publishedBy', 'publishedAt', 'lockSeq',
                                 'updatedAt', 'updatedBy'])
                 && publishLockBumped(schoolId, branchId)
@@ -3485,31 +3497,31 @@ service cloud.firestore {
                    == getAfter(ttDoc(schoolId, branchId, 'timetableLocks', 'branch')).data.publishSeq)
               ||
               // a published version fully replaced by a newer published one
-              (resource.data.status == 'PUBLISHED' && nd().status == 'ARCHIVED'
+              (od().status == 'PUBLISHED' && nd().status == 'ARCHIVED'
                 && nd().lastEvent == 'SUPERSEDED'
                 && changedOnly(['status', 'revision', 'lastEvent', 'supersededBy', 'lockSeq', 'updatedAt', 'updatedBy'])
                 && supersededByPublished(schoolId, branchId, true)
                 && publishLockBumped(schoolId, branchId))
               ||
               // a published version that started earlier ends the day before
-              (resource.data.status == 'PUBLISHED' && nd().status == 'PUBLISHED'
+              (od().status == 'PUBLISHED' && nd().status == 'PUBLISHED'
                 && nd().lastEvent == 'TRUNCATED'
                 && changedOnly(['effectiveToKey', 'revision', 'lastEvent', 'supersededBy', 'lockSeq',
                                 'updatedAt', 'updatedBy'])
                 && validDateKey(nd().effectiveToKey)
-                && nd().effectiveToKey >= resource.data.effectiveFromKey
-                && (resource.data.effectiveToKey == null
-                    || nd().effectiveToKey < resource.data.effectiveToKey)
+                && nd().effectiveToKey >= od().effectiveFromKey
+                && (od().effectiveToKey == null
+                    || nd().effectiveToKey < od().effectiveToKey)
                 && supersededByPublished(schoolId, branchId, false)
                 && publishLockBumped(schoolId, branchId))
               ||
               // discard a draft
-              (resource.data.status == 'DRAFT' && nd().status == 'ARCHIVED'
+              (od().status == 'DRAFT' && nd().status == 'ARCHIVED'
                 && nd().lastEvent == 'ARCHIVED'
                 && changedOnly(['status', 'revision', 'lastEvent', 'updatedAt', 'updatedBy']))
               ||
               // withdraw a published version
-              (resource.data.status == 'PUBLISHED' && nd().status == 'ARCHIVED'
+              (od().status == 'PUBLISHED' && nd().status == 'ARCHIVED'
                 && nd().lastEvent == 'ARCHIVED'
                 && changedOnly(['status', 'revision', 'lastEvent', 'lockSeq', 'updatedAt', 'updatedBy'])
                 && publishLockBumped(schoolId, branchId))
@@ -3518,9 +3530,9 @@ service cloud.firestore {
 
         match /timetableEntries/{entryId} {
           allow read: if canManageTimetable(schoolId, branchId)
-            || (resource.data.live == true
-                && (canReadSectionContent(schoolId, branchId, resource.data)
-                    || isOwnLeaveStaff(schoolId, branchId, resource.data.teacherStaffId)));
+            || (od().live == true
+                && (canReadSectionContent(schoolId, branchId, od())
+                    || isOwnLeaveStaff(schoolId, branchId, od().teacherStaffId)));
 
           allow create: if canManageTimetable(schoolId, branchId)
             && entryId == nd().timetableId + '__' + nd().weekday
@@ -3530,21 +3542,21 @@ service cloud.firestore {
           allow update: if canManageTimetable(schoolId, branchId)
             && (
               // a draft cell edited
-              (nd().timetableId == resource.data.timetableId
-                && nd().weekday == resource.data.weekday
-                && nd().slotId == resource.data.slotId
-                && validEntryBody(schoolId, branchId, resource.data.timetableId, nd()))
+              (nd().timetableId == od().timetableId
+                && nd().weekday == od().weekday
+                && nd().slotId == od().slotId
+                && validEntryBody(schoolId, branchId, od().timetableId, nd()))
               ||
               // `live` follows the timetable's status, changed in the same commit
               (changedOnly(['live'])
                 && nd().live
-                   == (getAfter(ttDoc(schoolId, branchId, 'timetables', resource.data.timetableId)).data.status == 'PUBLISHED')
-                && getAfter(ttDoc(schoolId, branchId, 'timetables', resource.data.timetableId)).data.revision
-                   != get(ttDoc(schoolId, branchId, 'timetables', resource.data.timetableId)).data.revision)
+                   == (getAfter(ttDoc(schoolId, branchId, 'timetables', od().timetableId)).data.status == 'PUBLISHED')
+                && getAfter(ttDoc(schoolId, branchId, 'timetables', od().timetableId)).data.revision
+                   != get(ttDoc(schoolId, branchId, 'timetables', od().timetableId)).data.revision)
             );
 
           allow delete: if canManageTimetable(schoolId, branchId)
-            && get(ttDoc(schoolId, branchId, 'timetables', resource.data.timetableId)).data.status == 'DRAFT';
+            && get(ttDoc(schoolId, branchId, 'timetables', od().timetableId)).data.status == 'DRAFT';
         }
 
         // Who published / withdrew / replaced what. Append-only.
@@ -3552,8 +3564,8 @@ service cloud.firestore {
           allow read: if canManageTimetable(schoolId, branchId);
           allow create: if canManageTimetable(schoolId, branchId)
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && entryId == nd().timetableId + '__' + string(nd().revision)
             && existsAfter(ttDoc(schoolId, branchId, 'timetables', nd().timetableId))
             && getAfter(ttDoc(schoolId, branchId, 'timetables', nd().timetableId)).data.revision
@@ -3567,19 +3579,19 @@ service cloud.firestore {
           allow create: if canManageTimetable(schoolId, branchId) && validDateKey(dateKey)
             && newInTenant(schoolId, branchId)
             && nd().seq == 1
-            && nd().updatedBy == request.auth.uid;
+            && nd().updatedBy == me();
           allow update: if canManageTimetable(schoolId, branchId)
             && changedOnly(['seq', 'updatedAt', 'updatedBy'])
-            && nd().seq == resource.data.seq + 1
-            && nd().updatedBy == request.auth.uid;
+            && nd().seq == od().seq + 1
+            && nd().updatedBy == me();
         }
 
         // A date-specific cover. The timetable is never rewritten.
         match /substitutions/{substitutionId} {
           allow read: if canManageTimetable(schoolId, branchId)
-            || isOwnLeaveStaff(schoolId, branchId, resource.data.substituteTeacherId)
-            || isOwnLeaveStaff(schoolId, branchId, resource.data.originalTeacherId)
-            || (resource.data.status == 'ACTIVE' && canReadSectionContent(schoolId, branchId, resource.data));
+            || isOwnLeaveStaff(schoolId, branchId, od().substituteTeacherId)
+            || isOwnLeaveStaff(schoolId, branchId, od().originalTeacherId)
+            || (od().status == 'ACTIVE' && canReadSectionContent(schoolId, branchId, od()));
 
           allow create: if canManageTimetable(schoolId, branchId) && validCreateAudit()
             && newInTenant(schoolId, branchId)
@@ -3617,38 +3629,38 @@ service cloud.firestore {
             && substitutionHistoryOk(schoolId, branchId, substitutionId, nd());
 
           allow update: if canManageTimetable(schoolId, branchId) && validUpdateAudit()
-            && nd().schoolId == resource.data.schoolId
-            && nd().branchId == resource.data.branchId
-            && nd().dateKey == resource.data.dateKey
-            && nd().timetableId == resource.data.timetableId
-            && nd().slotId == resource.data.slotId
-            && nd().originalTeacherId == resource.data.originalTeacherId
+            && nd().schoolId == od().schoolId
+            && nd().branchId == od().branchId
+            && nd().dateKey == od().dateKey
+            && nd().timetableId == od().timetableId
+            && nd().slotId == od().slotId
+            && nd().originalTeacherId == od().originalTeacherId
             && revisionNext()
-            && substitutionDayBumped(schoolId, branchId, resource.data.dateKey)
+            && substitutionDayBumped(schoolId, branchId, od().dateKey)
             && substitutionHistoryOk(schoolId, branchId, substitutionId, nd())
             && (
               // change the substitute of an active cover
-              (resource.data.status == 'ACTIVE' && nd().status == 'ACTIVE'
+              (od().status == 'ACTIVE' && nd().status == 'ACTIVE'
                 && nd().lastEvent == 'CHANGED'
                 && changedOnly(['substituteTeacherId', 'substituteTeacherName', 'reason', 'revision',
                                 'lastEvent', 'updatedAt', 'updatedBy'])
                 && validSubstituteTeacher(schoolId, branchId, nd()))
               ||
               // cancel
-              (resource.data.status == 'ACTIVE' && nd().status == 'CANCELLED'
+              (od().status == 'ACTIVE' && nd().status == 'CANCELLED'
                 && nd().lastEvent == 'CANCELLED'
                 && changedOnly(['status', 'cancelReason', 'revision', 'lastEvent', 'updatedAt', 'updatedBy'])
                 && validFeeReason(nd().cancelReason))
               ||
               // reinstate a cancelled cover (with a new substitute) — only
               // while the timetable is still in force
-              (resource.data.status == 'CANCELLED' && nd().status == 'ACTIVE'
+              (od().status == 'CANCELLED' && nd().status == 'ACTIVE'
                 && nd().lastEvent == 'REINSTATED'
                 && changedOnly(['substituteTeacherId', 'substituteTeacherName', 'reasonKind', 'reason',
                                 'leaveApplicationId', 'status', 'cancelReason', 'revision', 'lastEvent',
                                 'updatedAt', 'updatedBy'])
                 && validSubstituteTeacher(schoolId, branchId, nd())
-                && get(ttDoc(schoolId, branchId, 'timetables', resource.data.timetableId)).data.status == 'PUBLISHED')
+                && get(ttDoc(schoolId, branchId, 'timetables', od().timetableId)).data.status == 'PUBLISHED')
             );
         }
 
@@ -3656,8 +3668,8 @@ service cloud.firestore {
           allow read: if canManageTimetable(schoolId, branchId);
           allow create: if canManageTimetable(schoolId, branchId)
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && entryId == nd().substitutionId + '__' + string(nd().revision)
             && existsAfter(ttDoc(schoolId, branchId, 'substitutions', nd().substitutionId))
             && getAfter(ttDoc(schoolId, branchId, 'substitutions', nd().substitutionId)).data.revision
@@ -3667,9 +3679,9 @@ service cloud.firestore {
         // ---- Homework (Milestone 9) ------------------------------------
         match /homework/{homeworkId} {
           allow read: if canManageStaff(schoolId, branchId)
-            || isOwnLeaveStaff(schoolId, branchId, resource.data.teacherStaffId)
-            || (resource.data.status in ['PUBLISHED', 'CLOSED']
-                && canReadSectionContent(schoolId, branchId, resource.data));
+            || isOwnLeaveStaff(schoolId, branchId, od().teacherStaffId)
+            || (od().status in ['PUBLISHED', 'CLOSED']
+                && canReadSectionContent(schoolId, branchId, od()));
 
           allow create: if isActiveCaller() && validCreateAudit()
             && newInTenant(schoolId, branchId)
@@ -3685,20 +3697,20 @@ service cloud.firestore {
             && homeworkSlotTeacherOk(schoolId, branchId, nd())
             && homeworkHistoryOk(schoolId, branchId, homeworkId, nd());
 
-          allow update: if profileTeachesHomework(callerProfile(), schoolId, branchId, resource.data.teacherStaffId)
+          allow update: if profileTeachesHomework(callerProfile(), schoolId, branchId, od().teacherStaffId)
             // Everything not listed here — tenant, class, section, subject,
             // teacher, batch, marks, assigned date, creator — is immutable.
-            && nd().diff(resource.data).affectedKeys().hasOnly([
+            && nd().diff(od()).affectedKeys().hasOnly([
                  'title', 'description', 'dueDateKey', 'dueTimeMin', 'dueAt', 'attachments',
                  'requiresSubmission', 'allowFiles', 'allowLate', 'allowResubmission',
                  'status', 'publishedBy', 'publishedAt', 'revision', 'lastEvent', 'updatedAt', 'updatedBy'])
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid
+            && nd().updatedAt == now()
+            && nd().updatedBy == me()
             && revisionNext()
             && homeworkHistoryOk(schoolId, branchId, homeworkId, nd())
             && (
               // edit a draft
-              (resource.data.status == 'DRAFT' && nd().status == 'DRAFT'
+              (od().status == 'DRAFT' && nd().status == 'DRAFT'
                 && nd().lastEvent == 'EDITED'
                 && changedOnly(['title', 'description', 'dueDateKey', 'dueTimeMin', 'dueAt', 'attachments',
                                 'requiresSubmission', 'allowFiles', 'allowLate', 'allowResubmission',
@@ -3707,40 +3719,40 @@ service cloud.firestore {
               ||
               // publish: the deadline is in the future, the author still holds
               // the assignment, and the broadcast notice is written with it
-              (resource.data.status == 'DRAFT' && nd().status == 'PUBLISHED'
+              (od().status == 'DRAFT' && nd().status == 'PUBLISHED'
                 && nd().lastEvent == 'PUBLISHED'
-                && nd().publishedBy == request.auth.uid
-                && nd().publishedAt == request.time
-                && nd().dueAt > request.time
+                && nd().publishedBy == me()
+                && nd().publishedAt == now()
+                && nd().dueAt > now()
                 && changedOnly(['status', 'publishedBy', 'publishedAt', 'revision', 'lastEvent',
                                 'updatedAt', 'updatedBy'])
-                && homeworkSlotNamesTeacher(schoolId, branchId, resource.data)
+                && homeworkSlotNamesTeacher(schoolId, branchId, od())
                 && homeworkNoticeOk(schoolId, branchId, homeworkId, nd(), 'PUBLISHED'))
               ||
               // extend the deadline of a published homework (never shorten)
-              (resource.data.status == 'PUBLISHED' && nd().status == 'PUBLISHED'
+              (od().status == 'PUBLISHED' && nd().status == 'PUBLISHED'
                 && nd().lastEvent == 'DUE_CHANGED'
                 && changedOnly(['dueDateKey', 'dueTimeMin', 'dueAt', 'revision', 'lastEvent',
                                 'updatedAt', 'updatedBy'])
                 && validHomeworkBody(nd())
-                && nd().dueAt >= resource.data.dueAt
+                && nd().dueAt >= od().dueAt
                 && homeworkNoticeOk(schoolId, branchId, homeworkId, nd(), 'DUE_CHANGED'))
               ||
               // instructions / materials of a published homework; policy and
               // marks are fixed once students may have started
-              (resource.data.status == 'PUBLISHED' && nd().status == 'PUBLISHED'
+              (od().status == 'PUBLISHED' && nd().status == 'PUBLISHED'
                 && nd().lastEvent == 'EDITED'
                 && changedOnly(['description', 'attachments', 'revision', 'lastEvent', 'updatedAt', 'updatedBy'])
                 && nd().description is string && nd().description.size() <= 4000
                 && nd().attachments is list && nd().attachments.size() <= 5)
               ||
               // close (submissions stop; grading continues)
-              (resource.data.status == 'PUBLISHED' && nd().status == 'CLOSED'
+              (od().status == 'PUBLISHED' && nd().status == 'CLOSED'
                 && nd().lastEvent == 'CLOSED'
                 && changedOnly(['status', 'revision', 'lastEvent', 'updatedAt', 'updatedBy']))
               ||
               // archive a draft or a closed homework
-              (resource.data.status in ['DRAFT', 'CLOSED'] && nd().status == 'ARCHIVED'
+              (od().status in ['DRAFT', 'CLOSED'] && nd().status == 'ARCHIVED'
                 && nd().lastEvent == 'ARCHIVED'
                 && changedOnly(['status', 'revision', 'lastEvent', 'updatedAt', 'updatedBy']))
             );
@@ -3749,11 +3761,11 @@ service cloud.firestore {
         match /homeworkHistory/{entryId} {
           allow read: if canManageStaff(schoolId, branchId)
             || isOwnLeaveStaff(schoolId, branchId,
-                 get(ttDoc(schoolId, branchId, 'homework', resource.data.homeworkId)).data.teacherStaffId);
+                 get(ttDoc(schoolId, branchId, 'homework', od().homeworkId)).data.teacherStaffId);
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && entryId == nd().homeworkId + '__' + string(nd().revision)
             && existsAfter(ttDoc(schoolId, branchId, 'homework', nd().homeworkId))
             && getAfter(ttDoc(schoolId, branchId, 'homework', nd().homeworkId)).data.revision
@@ -3767,7 +3779,7 @@ service cloud.firestore {
           // reads it with get(): judge a missing one by the homework and
           // student its id names (homeworkId__studentId).
           allow read: if submissionReadable(schoolId, branchId,
-            resource != null ? resource.data : submissionKeyData(submissionId));
+            resource != null ? od() : submissionKeyData(submissionId));
 
           // a linked parent submits for a child placed in the homework's
           // class and section, before the deadline or (if allowed) late —
@@ -3778,33 +3790,33 @@ service cloud.firestore {
             && submissionRevisionOk(schoolId, branchId, submissionId, nd());
 
           allow update: if isActiveCaller()
-            && nd().schoolId == resource.data.schoolId
-            && nd().branchId == resource.data.branchId
-            && nd().homeworkId == resource.data.homeworkId
-            && nd().studentId == resource.data.studentId
-            && nd().classId == resource.data.classId
-            && nd().sectionId == resource.data.sectionId
-            && nd().academicYearId == resource.data.academicYearId
-            && nd().createdAt == resource.data.createdAt
-            && nd().createdBy == resource.data.createdBy
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid
+            && nd().schoolId == od().schoolId
+            && nd().branchId == od().branchId
+            && nd().homeworkId == od().homeworkId
+            && nd().studentId == od().studentId
+            && nd().classId == od().classId
+            && nd().sectionId == od().sectionId
+            && nd().academicYearId == od().academicYearId
+            && nd().createdAt == od().createdAt
+            && nd().createdBy == od().createdBy
+            && nd().updatedAt == now()
+            && nd().updatedBy == me()
             && revisionNext()
             && submissionRevisionOk(schoolId, branchId, submissionId, nd())
-            && (familyChangeOk(schoolId, branchId, resource.data, nd())
-                || reviewerChangeOk(schoolId, branchId, resource.data, nd()));
+            && (familyChangeOk(schoolId, branchId, od(), nd())
+                || reviewerChangeOk(schoolId, branchId, od(), nd()));
         }
 
         // Append-only: what the student wrote, what the teacher said, when.
         match /homeworkRevisions/{revisionId} {
           allow read: if canManageStaff(schoolId, branchId)
             || isOwnLeaveStaff(schoolId, branchId,
-                 get(ttDoc(schoolId, branchId, 'homework', resource.data.homeworkId)).data.teacherStaffId)
-            || canAccessAsParent(schoolId, branchId, resource.data.studentId);
+                 get(ttDoc(schoolId, branchId, 'homework', od().homeworkId)).data.teacherStaffId)
+            || canAccessAsParent(schoolId, branchId, od().studentId);
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && revisionId == nd().submissionId + '__' + string(nd().revision)
             && existsAfter(ttDoc(schoolId, branchId, 'homeworkSubmissions', nd().submissionId))
             && getAfter(ttDoc(schoolId, branchId, 'homeworkSubmissions', nd().submissionId)).data.revision
@@ -3852,14 +3864,14 @@ service cloud.firestore {
 
         // ---- Announcements (Milestone 9) -------------------------------
         match /announcements/{announcementId} {
-          allow read: if isAnnouncementAuthorOrManager(schoolId, branchId, resource.data.authorId)
-            || (resource.data.status == 'PUBLISHED' && isActiveCaller() && callerSchoolId() == schoolId
+          allow read: if isAnnouncementAuthorOrManager(schoolId, branchId, od().authorId)
+            || (od().status == 'PUBLISHED' && isActiveCaller() && callerSchoolId() == schoolId
                 && ((callerRoleIn(branchId) in ['TEACHER', 'FINANCE'])
-                    || (callerRole() == 'PARENT' && parentMayReadAudience(schoolId, branchId, resource.data))));
+                    || (callerRole() == 'PARENT' && parentMayReadAudience(schoolId, branchId, od()))));
 
           allow create: if isActiveCaller() && validCreateAudit()
             && newInTenant(schoolId, branchId)
-            && nd().authorId == request.auth.uid
+            && nd().authorId == me()
             && nd().status == 'DRAFT'
             && nd().revision == 1
             && nd().lastEvent == 'CREATED'
@@ -3874,18 +3886,18 @@ service cloud.firestore {
             && announcementHistoryOk(schoolId, branchId, announcementId, nd());
 
           allow update: if isActiveCaller()
-            && announcementUpdateOk(schoolId, branchId, announcementId, resource.data, nd());
+            && announcementUpdateOk(schoolId, branchId, announcementId, od(), nd());
         }
 
         match /announcementHistory/{entryId} {
           allow read: if canManageStaff(schoolId, branchId)
             || (isActiveCaller()
-                && get(ttDoc(schoolId, branchId, 'announcements', resource.data.announcementId)).data.authorId
-                   == request.auth.uid);
+                && get(ttDoc(schoolId, branchId, 'announcements', od().announcementId)).data.authorId
+                   == me());
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && entryId == nd().announcementId + '__' + string(nd().revision)
             && existsAfter(ttDoc(schoolId, branchId, 'announcements', nd().announcementId))
             && getAfter(ttDoc(schoolId, branchId, 'announcements', nd().announcementId)).data.revision
@@ -3902,11 +3914,11 @@ service cloud.firestore {
           allow read: if isActiveCaller() && callerSchoolId() == schoolId
             && (canManageStaff(schoolId, branchId)
                 || (callerRoleIn(branchId) in ['TEACHER', 'FINANCE'])
-                || (callerRole() == 'PARENT' && parentMayReadAudience(schoolId, branchId, resource.data)));
+                || (callerRole() == 'PARENT' && parentMayReadAudience(schoolId, branchId, od())));
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().createdBy == request.auth.uid
-            && nd().createdAt == request.time
+            && nd().createdBy == me()
+            && nd().createdAt == now()
             && nd().revision is int
             && (
               (nd().type in ['HOMEWORK_PUBLISHED', 'HOMEWORK_DUE_CHANGED']
@@ -3924,7 +3936,7 @@ service cloud.firestore {
                 && getAfter(ttDoc(schoolId, branchId, 'homework', nd().refId)).data.sectionId
                    == nd().sectionId
                 && getAfter(ttDoc(schoolId, branchId, 'homework', nd().refId)).data.updatedBy
-                   == request.auth.uid
+                   == me()
                 && {'PUBLISHED': 'HOMEWORK_PUBLISHED', 'DUE_CHANGED': 'HOMEWORK_DUE_CHANGED'}[
                      getAfter(ttDoc(schoolId, branchId, 'homework', nd().refId)).data.lastEvent]
                    == nd().type)
@@ -3940,7 +3952,7 @@ service cloud.firestore {
                    == getAfter(ttDoc(schoolId, branchId, 'examinations', nd().refId)).data.resultVersion
                 && noticeId == nd().refId + '__PUBLISHED__' + string(nd().revision)
                 && getAfter(ttDoc(schoolId, branchId, 'examinations', nd().refId)).data.publishedBy
-                   == request.auth.uid
+                   == me()
                 && getAfter(ttDoc(schoolId, branchId, 'examinations', nd().refId)).data.classId
                    == nd().classId)
               ||
@@ -3956,7 +3968,7 @@ service cloud.firestore {
                 && getAfter(ttDoc(schoolId, branchId, 'announcements', nd().refId)).data.audienceKind
                    == nd().audienceKind
                 && getAfter(ttDoc(schoolId, branchId, 'announcements', nd().refId)).data.updatedBy
-                   == request.auth.uid
+                   == me()
                 && {'PUBLISHED': 'ANNOUNCEMENT_PUBLISHED', 'UPDATED': 'ANNOUNCEMENT_UPDATED'}[
                      getAfter(ttDoc(schoolId, branchId, 'announcements', nd().refId)).data.lastEvent]
                    == nd().type)
@@ -3978,8 +3990,8 @@ service cloud.firestore {
             && nd().passPercent >= 0 && nd().passPercent <= 100
             && nd().status in ['ACTIVE', 'INACTIVE'];
           allow update: if profileManages(callerProfile(), schoolId, branchId) && validUpdateAudit()
-            && nd().schoolId == resource.data.schoolId
-            && nd().branchId == resource.data.branchId
+            && nd().schoolId == od().schoolId
+            && nd().branchId == od().branchId
             && revisionNext()
             && nd().bands is list && nd().bands.size() >= 1
             && nd().bands.size() <= 20
@@ -3996,10 +4008,10 @@ service cloud.firestore {
             // `sectionScope` is the section id, or 'ALL' for a class-wide
             // examination. A string equality is what a query can be proven
             // against on the live service; a null filter on sectionId is not.
-            || (resource.data.status == 'PUBLISHED'
-                && (resource.data.sectionScope == 'ALL'
-                    ? parentHasClass(schoolId, branchId, resource.data.classId)
-                    : parentHasSection(schoolId, branchId, resource.data.classId, resource.data.sectionScope)));
+            || (od().status == 'PUBLISHED'
+                && (od().sectionScope == 'ALL'
+                    ? parentHasClass(schoolId, branchId, od().classId)
+                    : parentHasSection(schoolId, branchId, od().classId, od().sectionScope)));
 
           allow create: if profileManages(callerProfile(), schoolId, branchId) && validCreateAudit()
             && newInTenant(schoolId, branchId)
@@ -4026,15 +4038,15 @@ service cloud.firestore {
                      nd().classId, nd().sectionId)))
             && examHistoryOk(schoolId, branchId, examId, nd());
 
-          allow update: if examUpdateOk(schoolId, branchId, examId, resource.data, nd());
+          allow update: if examUpdateOk(schoolId, branchId, examId, od(), nd());
         }
 
         match /examHistory/{entryId} {
           allow read: if canManageStaff(schoolId, branchId);
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && entryId == nd().examId + '__' + string(nd().revision)
             && existsAfter(ttDoc(schoolId, branchId, 'examinations', nd().examId))
             && getAfter(ttDoc(schoolId, branchId, 'examinations', nd().examId)).data.revision
@@ -4045,7 +4057,7 @@ service cloud.firestore {
           allow read: if canManageStaff(schoolId, branchId)
             || callerIsInBranchAs(schoolId, branchId, 'TEACHER')
             || (isActiveCaller() && callerSchoolId() == schoolId && callerRole() == 'PARENT'
-                && get(ttDoc(schoolId, branchId, 'examinations', resource.data.examId)).data.status == 'PUBLISHED');
+                && get(ttDoc(schoolId, branchId, 'examinations', od().examId)).data.status == 'PUBLISHED');
 
           allow create: if profileManages(callerProfile(), schoolId, branchId) && validCreateAudit()
             && newInTenant(schoolId, branchId)
@@ -4064,7 +4076,7 @@ service cloud.firestore {
                == get(ttDoc(schoolId, branchId, 'examinations', nd().examId)).data.subjectCount + 1;
 
           allow update: if profileManages(callerProfile(), schoolId, branchId) && validUpdateAudit()
-            && get(ttDoc(schoolId, branchId, 'examinations', resource.data.examId)).data.status
+            && get(ttDoc(schoolId, branchId, 'examinations', od().examId)).data.status
                in ['DRAFT', 'SCHEDULED']
             && revisionNext()
             && changedOnly(['subjectName', 'maxMarks', 'passMarks', 'weightage', 'dateKey', 'startMin',
@@ -4072,10 +4084,10 @@ service cloud.firestore {
             && validSubjectConfig(nd());
 
           allow delete: if profileManages(callerProfile(), schoolId, branchId)
-            && get(ttDoc(schoolId, branchId, 'examinations', resource.data.examId)).data.status
+            && get(ttDoc(schoolId, branchId, 'examinations', od().examId)).data.status
                in ['DRAFT', 'SCHEDULED']
-            && getAfter(ttDoc(schoolId, branchId, 'examinations', resource.data.examId)).data.subjectCount
-               == get(ttDoc(schoolId, branchId, 'examinations', resource.data.examId)).data.subjectCount - 1;
+            && getAfter(ttDoc(schoolId, branchId, 'examinations', od().examId)).data.subjectCount
+               == get(ttDoc(schoolId, branchId, 'examinations', od().examId)).data.subjectCount - 1;
         }
 
         // One subject's marks in one section, with its review state.
@@ -4085,7 +4097,7 @@ service cloud.firestore {
           // (examId__subjectId__sectionId) and the exam's own year and class.
           allow read: if canManageStaff(schoolId, branchId)
             || profileMayEnterMarks(callerProfile(), schoolId, branchId,
-                 resource != null ? resource.data : sheetKeyData(schoolId, branchId, sheetId));
+                 resource != null ? od() : sheetKeyData(schoolId, branchId, sheetId));
 
           allow create: if isActiveCaller() && validCreateAudit()
             && newInTenant(schoolId, branchId)
@@ -4108,15 +4120,15 @@ service cloud.firestore {
             && profileMayEnterMarks(callerProfile(), schoolId, branchId, nd())
             && sheetHistoryOk(schoolId, branchId, sheetId, nd());
 
-          allow update: if sheetUpdateOk(schoolId, branchId, sheetId, resource.data, nd());
+          allow update: if sheetUpdateOk(schoolId, branchId, sheetId, od(), nd());
         }
 
         match /marksSheetHistory/{entryId} {
           allow read: if canManageStaff(schoolId, branchId);
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && entryId == nd().sheetId + '__' + string(nd().revision)
             && getAfter(ttDoc(schoolId, branchId, 'marksSheets', nd().sheetId)).data.revision
                == nd().revision;
@@ -4124,7 +4136,7 @@ service cloud.firestore {
 
         match /marksEntries/{entryId} {
           allow read: if canManageStaff(schoolId, branchId)
-            || profileMayEnterMarks(callerProfile(), schoolId, branchId, resource.data);
+            || profileMayEnterMarks(callerProfile(), schoolId, branchId, od());
 
           allow create: if isActiveCaller() && validCreateAudit()
             && entryId == nd().sheetId + '__' + nd().studentId
@@ -4133,10 +4145,10 @@ service cloud.firestore {
             && entryRevisionOk(schoolId, branchId, entryId, nd());
 
           allow update: if isActiveCaller()
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid
+            && nd().updatedAt == now()
+            && nd().updatedBy == me()
             && revisionNext()
-            && nd().diff(resource.data).affectedKeys().hasOnly(
+            && nd().diff(od()).affectedKeys().hasOnly(
                  ['status', 'marks', 'theory', 'practical', 'remark', 'revision', 'updatedAt', 'updatedBy'])
             && entryContextOk(schoolId, branchId, nd())
             && entryRevisionOk(schoolId, branchId, entryId, nd());
@@ -4144,11 +4156,11 @@ service cloud.firestore {
 
         match /marksRevisions/{revisionId} {
           allow read: if canManageStaff(schoolId, branchId)
-            || profileMayEnterMarks(callerProfile(), schoolId, branchId, resource.data);
+            || profileMayEnterMarks(callerProfile(), schoolId, branchId, od());
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && revisionId == nd().entryId + '__' + string(nd().revision)
             && existsAfter(ttDoc(schoolId, branchId, 'marksEntries', nd().entryId))
             && getAfter(ttDoc(schoolId, branchId, 'marksEntries', nd().entryId)).data.revision
@@ -4162,8 +4174,8 @@ service cloud.firestore {
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
             && remarkId == nd().examId + '__' + nd().studentId
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid
+            && nd().updatedAt == now()
+            && nd().updatedBy == me()
             && nd().teacherRemark is string && nd().teacherRemark.size() <= 300
             && nd().principalRemark is string && nd().principalRemark.size() <= 300
             && get(ttDoc(schoolId, branchId, 'examinations', nd().examId)).data.status
@@ -4173,18 +4185,18 @@ service cloud.firestore {
                     && isClassTeacherOf(schoolId, branchId, nd().academicYearId,
                          nd().classId, nd().sectionId)));
           allow update: if isActiveCaller()
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid
-            && nd().examId == resource.data.examId
-            && nd().studentId == resource.data.studentId
+            && nd().updatedAt == now()
+            && nd().updatedBy == me()
+            && nd().examId == od().examId
+            && nd().studentId == od().studentId
             && nd().teacherRemark is string && nd().teacherRemark.size() <= 300
             && nd().principalRemark is string && nd().principalRemark.size() <= 300
-            && get(ttDoc(schoolId, branchId, 'examinations', resource.data.examId)).data.status
+            && get(ttDoc(schoolId, branchId, 'examinations', od().examId)).data.status
                == 'IN_PROGRESS'
             && (profileManages(callerProfile(), schoolId, branchId)
-                || (nd().principalRemark == resource.data.principalRemark
-                    && isClassTeacherOf(schoolId, branchId, resource.data.academicYearId,
-                         resource.data.classId, resource.data.sectionId)));
+                || (nd().principalRemark == od().principalRemark
+                    && isClassTeacherOf(schoolId, branchId, od().academicYearId,
+                         od().classId, od().sectionId)));
         }
 
         // Finalised, versioned, create-only results.
@@ -4193,12 +4205,12 @@ service cloud.firestore {
           // missing one by the exam/student/version its id names
           // (examId__studentId__v<version>).
           allow read: if resultReadable(schoolId, branchId,
-            resource != null ? resource.data : resultKeyData(resultId));
+            resource != null ? od() : resultKeyData(resultId));
 
           allow create: if profileManages(callerProfile(), schoolId, branchId)
             && newInTenant(schoolId, branchId)
-            && nd().calculatedBy == request.auth.uid
-            && nd().calculatedAt == request.time
+            && nd().calculatedBy == me()
+            && nd().calculatedAt == now()
             && resultId == nd().examId + '__' + nd().studentId
                  + '__v' + string(nd().version)
             && nd().summary is map
@@ -4216,16 +4228,16 @@ service cloud.firestore {
         // ---- Parent–teacher conversations (Milestone 11) -----------------
         match /conversations/{conversationId} {
           allow read: if isActiveCaller()
-            && (request.auth.uid in resource.data.participants
-                || (resource.data.flagged == true && profileManages(callerProfile(), schoolId, branchId)));
+            && (me() in od().participants
+                || (od().flagged == true && profileManages(callerProfile(), schoolId, branchId)));
 
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().parentUserId == request.auth.uid
-            && nd().createdBy == request.auth.uid
-            && nd().createdAt == request.time
-            && nd().updatedAt == request.time
-            && nd().updatedBy == request.auth.uid
+            && nd().parentUserId == me()
+            && nd().createdBy == me()
+            && nd().createdAt == now()
+            && nd().updatedAt == now()
+            && nd().updatedBy == me()
             && nd().participants == [nd().parentUserId,
                  nd().teacherUserId]
             && nd().parentUserId != nd().teacherUserId
@@ -4248,22 +4260,22 @@ service cloud.firestore {
             && existsAfter(convMessagePath(schoolId, branchId, conversationId,
                  nd().lastMessageId))
             && getAfter(convMessagePath(schoolId, branchId, conversationId,
-                 nd().lastMessageId)).data.senderUserId == request.auth.uid
+                 nd().lastMessageId)).data.senderUserId == me()
             && convEventOk(schoolId, branchId, conversationId, nd());
 
-          allow update: if conversationUpdateOk(schoolId, branchId, conversationId, resource.data, nd());
+          allow update: if conversationUpdateOk(schoolId, branchId, conversationId, od(), nd());
 
           match /messages/{messageId} {
             allow read: if isActiveCaller()
-              && (request.auth.uid in get(ttDoc(schoolId, branchId, 'conversations', conversationId)).data.participants
+              && (me() in get(ttDoc(schoolId, branchId, 'conversations', conversationId)).data.participants
                   || (get(ttDoc(schoolId, branchId, 'conversations', conversationId)).data.flagged == true
                       && profileManages(callerProfile(), schoolId, branchId)));
 
             allow create: if isActiveCaller()
               && newInTenant(schoolId, branchId)
-              && nd().senderUserId == request.auth.uid
-              && nd().createdAt == request.time
-              && request.auth.uid in getAfter(ttDoc(schoolId, branchId, 'conversations', conversationId)).data.participants
+              && nd().senderUserId == me()
+              && nd().createdAt == now()
+              && me() in getAfter(ttDoc(schoolId, branchId, 'conversations', conversationId)).data.participants
               && getAfter(ttDoc(schoolId, branchId, 'conversations', conversationId)).data.status == 'OPEN'
               && getAfter(ttDoc(schoolId, branchId, 'conversations', conversationId)).data.lastMessageId == messageId
               && messageBodyOk(nd());
@@ -4272,12 +4284,12 @@ service cloud.firestore {
 
         match /conversationEvents/{eventId} {
           allow read: if isActiveCaller()
-            && (request.auth.uid in get(ttDoc(schoolId, branchId, 'conversations', resource.data.conversationId)).data.participants
+            && (me() in get(ttDoc(schoolId, branchId, 'conversations', od().conversationId)).data.participants
                 || profileManages(callerProfile(), schoolId, branchId));
           allow create: if isActiveCaller()
             && newInTenant(schoolId, branchId)
-            && nd().actorId == request.auth.uid
-            && nd().at == request.time
+            && nd().actorId == me()
+            && nd().at == now()
             && eventId == nd().conversationId + '__' + string(nd().revision)
             && getAfter(ttDoc(schoolId, branchId, 'conversations', nd().conversationId)).data.revision
                == nd().revision;
@@ -4290,17 +4302,17 @@ service cloud.firestore {
         match /messageContacts/{staffId} {
           allow read: if isActiveCaller() && callerSchoolId() == schoolId
             && (canManageStaff(schoolId, branchId)
-                || (callerRole() == 'PARENT' && resource.data.enabled == true)
+                || (callerRole() == 'PARENT' && od().enabled == true)
                 || (callerRoleIn(branchId) == 'TEACHER'));
           allow create, update: if profileOwnsStaff(callerProfile(), schoolId, branchId, staffId)
             && newInTenant(schoolId, branchId)
             && nd().staffId == staffId
-            && nd().userId == request.auth.uid
+            && nd().userId == me()
             && nd().enabled is bool
             && nd().name is string && nd().name.size() <= 120
             && nd().sectionKeys is list && nd().sectionKeys.size() <= 60
             && nd().scopes is list && nd().scopes.size() <= 120
-            && nd().updatedAt == request.time;
+            && nd().updatedAt == now();
         }
 
         // Targeted new-message notifications (their own match, OR-ed with the
@@ -4309,8 +4321,8 @@ service cloud.firestore {
           allow create: if isActiveCaller()
             && nd().type == 'MESSAGE_RECEIVED'
             && newInTenant(schoolId, branchId)
-            && nd().createdBy == request.auth.uid
-            && nd().createdAt == request.time
+            && nd().createdBy == me()
+            && nd().createdAt == now()
             && nd().audience == 'USER'
             && nd().readAt == null
             && messageNotificationOk(schoolId, branchId, notificationId, nd());
@@ -4322,16 +4334,16 @@ service cloud.firestore {
     // Which broadcast notices a user has read: one small document of their
     // own, under their own user id.
     match /users/{userId}/noticeReads/{docId} {
-      allow read: if isSignedIn() && request.auth.uid == userId;
-      allow write: if isSignedIn() && request.auth.uid == userId
+      allow read: if isSignedIn() && me() == userId;
+      allow write: if isSignedIn() && me() == userId
         && nd().ids is list && nd().ids.size() <= 500;
     }
 
     // User manual progress: the user's own place in each guide. Content is
     // bundled with the app; only this is stored.
     match /users/{userId}/manualProgress/{guideId} {
-      allow read, delete: if isSignedIn() && request.auth.uid == userId;
-      allow create, update: if isSignedIn() && request.auth.uid == userId
+      allow read, delete: if isSignedIn() && me() == userId;
+      allow create, update: if isSignedIn() && me() == userId
         && nd().completed is list && nd().completed.size() <= 60;
     }
 
@@ -4339,15 +4351,15 @@ service cloud.firestore {
     // category may be muted unless it is critical (administrative notices
     // cannot be silenced); pushEnabled is the user's own on/off for push.
     match /users/{userId}/preferences/{docId} {
-      allow read: if isSignedIn() && request.auth.uid == userId;
-      allow write: if isSignedIn() && request.auth.uid == userId
+      allow read: if isSignedIn() && me() == userId;
+      allow write: if isSignedIn() && me() == userId
         && docId == 'notifications'
         && nd().mutedCategories is list
         && nd().mutedCategories.size() <= 12
         && nd().mutedCategories.hasOnly([
              'ANNOUNCEMENT', 'HOMEWORK', 'RESULTS', 'ATTENDANCE', 'LEAVE', 'FEES', 'TIMETABLE', 'MESSAGES'])
         && nd().pushEnabled is bool
-        && nd().updatedAt == request.time;
+        && nd().updatedAt == now();
     }
 
     // Push devices: one document per device under the user's own id, holding
@@ -4357,7 +4369,7 @@ service cloud.firestore {
     // for any school or keep one that now belongs to someone else. The owner
     // may read their registrations and delete one (sign-out cleanup).
     match /users/{userId}/devices/{deviceId} {
-      allow read, delete: if isSignedIn() && request.auth.uid == userId;
+      allow read, delete: if isSignedIn() && me() == userId;
     }
 
     // Roster queries (Milestone 5): "who was enrolled in this section", across
@@ -4365,9 +4377,9 @@ service cloud.firestore {
     // rule as the nested path (viewStudentData), judged on the record's own
     // schoolId/branchId so it cannot cross a tenant.
     match /{path=**}/academicRecords/{recordId} {
-      allow read: if canViewStudentData(resource.data.schoolId, resource.data.branchId)
+      allow read: if canViewStudentData(od().schoolId, od().branchId)
         // A teacher's roster query pins school, branch, class and section.
-        || teacherHasSection(resource.data.schoolId, resource.data.branchId, resource.data.classId, resource.data.sectionId);
+        || teacherHasSection(od().schoolId, od().branchId, od().classId, od().sectionId);
     }
 
     // Parent -> children lookup (ParentRepository.getChildrenForParent): a
@@ -4375,11 +4387,11 @@ service cloud.firestore {
     // that name their own linked parent record, in their own school.
     match /{path=**}/parentLinks/{parentId} {
       allow read: if (isActiveCaller() && callerRole() == 'PARENT'
-          && callerSchoolId() == resource.data.schoolId
-          && callerProfile().linkedParentId == resource.data.parentId)
+          && callerSchoolId() == od().schoolId
+          && callerProfile().linkedParentId == od().parentId)
         // Staff who may read the nested link may run the same lookup for one
         // branch (used to refresh parentAccess). Same visibility, same tenant.
-        || canViewStudentData(resource.data.schoolId, resource.data.branchId);
+        || canViewStudentData(od().schoolId, od().branchId);
     }
 
     // Platform-wide default theme and presets: any signed-in user may read
