@@ -21,6 +21,11 @@ class FeeSummary {
   final int partiallyPaidCount;
   final int paidCount;
 
+  /// FEE-01-OBS-04: cheques recorded but not yet cleared (they count as
+  /// collected until they bounce, so the dashboard shows them apart).
+  final int unclearedChequeCount;
+  final int unclearedChequeMinor;
+
   const FeeSummary({
     required this.invoiceCount,
     required this.grossMinor,
@@ -33,6 +38,8 @@ class FeeSummary {
     required this.overdueInvoiceCount,
     required this.partiallyPaidCount,
     required this.paidCount,
+    this.unclearedChequeCount = 0,
+    this.unclearedChequeMinor = 0,
   });
 
   /// `payable − waived − collected == outstanding` — a cheap integrity check

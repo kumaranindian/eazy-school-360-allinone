@@ -1,3 +1,4 @@
+import 'fee_extras.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/firestore_fields.dart';
@@ -32,6 +33,14 @@ class StudentFeeAssignment {
   final DateTime? createdAt;
   final String? createdBy;
 
+  /// FEE-01-DEF-01: who approved, from when it applies, and every change.
+  final String? concessionApprovedByName;
+  final String? concessionEffectiveFromKey;
+  final List<ConcessionChange> concessionHistory;
+
+  /// FEE-01-DEF-02: why it was cancelled / re-activated.
+  final String? statusReason;
+
   const StudentFeeAssignment({
     required this.assignmentId,
     required this.schoolId,
@@ -49,7 +58,60 @@ class StudentFeeAssignment {
     this.isActive = true,
     this.createdAt,
     this.createdBy,
+    this.concessionApprovedByName,
+    this.concessionEffectiveFromKey,
+    this.concessionHistory = const [],
+    this.statusReason,
   });
+
+  /// The concession that applies to an invoice issued on [issueDateKey]: the
+  /// latest change effective on or before that day; before the first change,
+  /// the concession that was there before it. Issued invoices keep theirs.
+  ({ConcessionType type, int value, String? reason}) concessionOnDate(
+    String issueDateKey,
+  ) {
+    if (concessionHistory.isEmpty) {
+      return (
+        type: concessionType,
+        value: concessionValue,
+        reason: concessionReason,
+      );
+    }
+    ConcessionChange? applies;
+    for (final c in concessionHistory) {
+      if (c.effectiveFromKey.compareTo(issueDateKey) <= 0 &&
+          (applies == null ||
+              c.effectiveFromKey.compareTo(applies.effectiveFromKey) >= 0)) {
+        applies = c;
+      }
+    }
+    if (applies == null) {
+      final first = concessionHistory.first;
+      return (
+        type: ConcessionType.fromWireValue(first.previousType),
+        value: first.previousValue,
+        reason: concessionReason,
+      );
+    }
+    return (
+      type: ConcessionType.fromWireValue(applies.type),
+      value: applies.value,
+      reason: applies.reason,
+    );
+  }
+
+  /// [concessionFor] as it applies on [issueDateKey].
+  int concessionOn(String issueDateKey, int lineAmountMinor) {
+    final c = concessionOnDate(issueDateKey);
+    switch (c.type) {
+      case ConcessionType.none:
+        return 0;
+      case ConcessionType.percent:
+        return Money.percentOf(lineAmountMinor, c.value.clamp(0, 10000));
+      case ConcessionType.fixed:
+        return c.value.clamp(0, lineAmountMinor);
+    }
+  }
 
   static String idFor(String studentId, String structureId) =>
       '${studentId}__$structureId';
@@ -116,6 +178,13 @@ class StudentFeeAssignment {
       isActive: d[FirestoreFields.status] == 'ACTIVE',
       createdAt: (d[FirestoreFields.createdAt] as Timestamp?)?.toDate(),
       createdBy: d[FirestoreFields.createdBy] as String?,
+      concessionApprovedByName: d['concessionApprovedByName'] as String?,
+      concessionEffectiveFromKey: d['concessionEffectiveFromKey'] as String?,
+      concessionHistory: [
+        for (final e in (d['concessionHistory'] as List?) ?? const [])
+          if (e is Map) ConcessionChange.fromMap(Map<String, dynamic>.from(e)),
+      ],
+      statusReason: d['statusReason'] as String?,
     );
   }
 

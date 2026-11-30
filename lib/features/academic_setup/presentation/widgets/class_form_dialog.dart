@@ -6,7 +6,10 @@ import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/validators/validators.dart';
+import '../../domain/age_band_rules.dart';
+import '../../domain/class_status_rules.dart';
 import '../../domain/school_class.dart';
+import 'class_status_flow.dart';
 import '../providers/academic_structure_providers.dart';
 import '../../../../shared/forms/app_form.dart';
 
@@ -39,10 +42,71 @@ class _ClassFormDialogState extends ConsumerState<ClassFormDialog> {
   late ActivationStatus _status =
       widget.existing?.status ?? ActivationStatus.active;
 
+  // STU-01-DEF-03: the admission age range, prefilled from the stored band
+  // or the name's default (Grade 1 -> 5-7). Both empty = no range.
+  late final AgeBand? _initialBand = widget.existing?.ageBand;
+  late final _minAge = TextEditingController(
+    text: _initialBand?.minAge.toString() ?? '',
+  );
+  late final _maxAge = TextEditingController(
+    text: _initialBand?.maxAge.toString() ?? '',
+  );
+  bool _ageTouched = false;
+
+  int? _intOf(TextEditingController c) => int.tryParse(c.text.trim());
+
+  String? _ageProblem() {
+    final minText = _minAge.text.trim();
+    final maxText = _maxAge.text.trim();
+    if ((minText.isNotEmpty && _intOf(_minAge) == null) ||
+        (maxText.isNotEmpty && _intOf(_maxAge) == null)) {
+      return 'Enter whole years.';
+    }
+    return AgeBandRules.settingsProblem(_intOf(_minAge), _intOf(_maxAge));
+  }
+
+  /// A new class gets the name's default band until the user types one.
+  void _suggestBand(String name) {
+    if (_isEditing || _ageTouched) return;
+    final band = AgeBandRules.defaultBand(name);
+    _minAge.text = band?.minAge.toString() ?? '';
+    _maxAge.text = band?.maxAge.toString() ?? '';
+  }
+
   bool get _isEditing => widget.existing != null;
 
+  /// Why the class cannot be deactivated (shown under Status).
+  String? _statusError;
+
+  ClassRef get _ref => ClassRef(
+    schoolId: widget.schoolId,
+    branchId: widget.branchId,
+    academicYearId: widget.academicYearId,
+    classId: widget.existing!.classId,
+  );
+
   Future<void> _submit() async {
+    setState(() => _statusError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    final statusChanged = _isEditing && _status != widget.existing!.status;
+    if (statusChanged && _status == ActivationStatus.inactive) {
+      final check = await checkClassDeactivation(
+        context,
+        ref,
+        target: _ref,
+        label: widget.existing!.name,
+      );
+      if (!mounted) return;
+      switch (check) {
+        case DeactivationBlocked(:final message):
+          setState(() => _statusError = message);
+          return;
+        case DeactivationCancelled():
+          return;
+        case DeactivationConfirmed():
+          break;
+      }
+    }
 
     final schoolClass = SchoolClass(
       classId: widget.existing?.classId ?? '',
@@ -53,6 +117,8 @@ class _ClassFormDialogState extends ConsumerState<ClassFormDialog> {
       code: _code.text.trim(),
       displayOrder: widget.existing?.displayOrder ?? widget.nextDisplayOrder,
       status: _status,
+      minAge: _intOf(_minAge),
+      maxAge: _intOf(_maxAge),
     );
 
     final repository = ref.read(academicStructureRepositoryProvider);
@@ -60,10 +126,16 @@ class _ClassFormDialogState extends ConsumerState<ClassFormDialog> {
         .read(academicStructureWriteControllerProvider.notifier)
         .run(
           () => _isEditing
-              ? repository.updateClass(
-                  schoolClass,
-                  updatedBy: widget.currentUserId,
-                )
+              ? repository
+                    .updateClass(schoolClass, updatedBy: widget.currentUserId)
+                    .then(
+                      (_) => statusChanged
+                          ? repository.setClassStatus(
+                              _ref,
+                              active: _status == ActivationStatus.active,
+                            )
+                          : null,
+                    )
               : repository
                     .createClass(schoolClass, createdBy: widget.currentUserId)
                     .then((_) {}),
@@ -74,6 +146,10 @@ class _ClassFormDialogState extends ConsumerState<ClassFormDialog> {
       Navigator.of(context).pop(true);
     } else {
       final error = ref.read(academicStructureWriteControllerProvider).error;
+      if (statusChanged && error != null) {
+        setState(() => _statusError = userMessageFor(error));
+        return;
+      }
       context.showSnackBar(
         error == null ? 'Unable to save the class.' : userMessageFor(error),
         isError: true,
@@ -85,6 +161,8 @@ class _ClassFormDialogState extends ConsumerState<ClassFormDialog> {
   void dispose() {
     _name.dispose();
     _code.dispose();
+    _minAge.dispose();
+    _maxAge.dispose();
     super.dispose();
   }
 
@@ -111,6 +189,7 @@ class _ClassFormDialogState extends ConsumerState<ClassFormDialog> {
               labelText: 'Class name',
               hintText: 'e.g. Class 5',
             ),
+            onChanged: _suggestBand,
             validator: (v) => Validators.required(v, fieldName: 'Class name'),
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -120,12 +199,55 @@ class _ClassFormDialogState extends ConsumerState<ClassFormDialog> {
               labelText: 'Class code (optional)',
             ),
           ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextFormField(
+                  key: const ValueKey('class-min-age'),
+                  controller: _minAge,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => _ageTouched = true,
+                  decoration: const InputDecoration(labelText: 'Minimum age'),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: TextFormField(
+                  key: const ValueKey('class-max-age'),
+                  controller: _maxAge,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => _ageTouched = true,
+                  decoration: const InputDecoration(
+                    labelText: 'Maximum age',
+                    errorMaxLines: 3,
+                  ),
+                  validator: (_) => _ageProblem(),
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              'Age in completed years on the admission cut-off date '
+              '(Settings › School profile). A child outside this range can '
+              'still be admitted with a reason. Leave both empty for no range.',
+              style: context.textStyles.bodySmall,
+            ),
+          ),
           if (_isEditing) ...[
             const SizedBox(height: AppSpacing.sm),
             DropdownButtonFormField<ActivationStatus>(
               isExpanded: true,
               value: _status,
-              decoration: const InputDecoration(labelText: 'Status'),
+              key: const ValueKey('class-status'),
+              decoration: InputDecoration(
+                labelText: 'Status',
+                errorText: _statusError,
+                errorMaxLines: 6,
+              ),
               items: [
                 DropdownMenuItem(
                   value: ActivationStatus.active,
@@ -136,7 +258,10 @@ class _ClassFormDialogState extends ConsumerState<ClassFormDialog> {
                   child: const Text('Inactive'),
                 ),
               ],
-              onChanged: (value) => setState(() => _status = value ?? _status),
+              onChanged: (value) => setState(() {
+                _status = value ?? _status;
+                _statusError = null;
+              }),
             ),
           ],
           const SizedBox(height: AppSpacing.lg),

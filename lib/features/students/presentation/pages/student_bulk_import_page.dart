@@ -19,6 +19,9 @@ import '../../../../shared/bulk_import/login_access_next_step.dart';
 import '../../../../shared/branding/acting_branch_banner.dart';
 import '../../../../shared/error/empty_view.dart';
 import '../../../../shared/loading/async_value_widget.dart';
+import '../../../../core/regional/school_time.dart';
+import '../../../../core/utils/date_formatting.dart';
+import '../../../academic_setup/domain/age_band_rules.dart';
 import '../../../academic_setup/domain/school_class.dart';
 import '../../../academic_setup/domain/section.dart';
 import '../../../academic_setup/presentation/providers/academic_structure_providers.dart';
@@ -206,6 +209,40 @@ class _StudentBulkImportPageState extends ConsumerState<StudentBulkImportPage> {
     }
   }
 
+  /// The class age range of each row, on the school's cut-off date.
+  Future<AgeCheck Function(BulkStudentData)> _ageCheckFor(
+    String schoolId,
+    String branchId,
+    String yearId,
+  ) async {
+    final repo = ref.read(academicStructureRepositoryProvider);
+    final year = (await repo.watchAcademicYears(schoolId, branchId).first)
+        .where((y) => y.academicYearId == yearId)
+        .firstOrNull;
+    final classes = await repo.watchClasses(schoolId, branchId, yearId).first;
+    final school = ref.read(tenantContextProvider).value?.school;
+    final cutoff = year == null
+        ? null
+        : AgeBandRules.cutoff(
+            year.startDate.year,
+            month: school?.ageCutoffMonth,
+            day: school?.ageCutoffDay,
+          );
+    final today = SchoolTime.wallNow();
+    return (d) {
+      final cls = classes.where((c) => c.classId == d.classId).firstOrNull;
+      return AgeBandRules.check(
+        dateOfBirth: d.dateOfBirth,
+        today: today,
+        band: cls?.ageBand,
+        cutoffDate: cutoff,
+        className: cls?.name,
+        studentName: d.firstName,
+        format: formatDisplayDate,
+      );
+    };
+  }
+
   BulkStudentImporter _importer() => BulkStudentImporter(
     ref.read(studentRepositoryProvider),
     ref.read(parentRepositoryProvider),
@@ -253,6 +290,7 @@ class _StudentBulkImportPageState extends ConsumerState<StudentBulkImportPage> {
         academicYearId: _academicYearId!,
         createdBy: userId,
         rows: _rows,
+        ageCheck: await _ageCheckFor(schoolId, branchId, _academicYearId!),
         onProgress: (d, t) {
           if (!mounted) return;
           setState(() {
@@ -360,6 +398,9 @@ class _StudentBulkImportPageState extends ConsumerState<StudentBulkImportPage> {
               name: entry.key,
               displayOrder: order++,
               status: ActivationStatus.active,
+              // STU-01-DEF-03: the age range a name suggests (Grade 1 -> 5-7).
+              minAge: AgeBandRules.defaultBand(entry.key)?.minAge,
+              maxAge: AgeBandRules.defaultBand(entry.key)?.maxAge,
             ),
             createdBy: userId,
           );

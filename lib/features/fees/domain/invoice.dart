@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/firestore_fields.dart';
 import 'fee_enums.dart';
+import 'money.dart';
 
 /// One billed fee on an invoice — a **frozen copy** of the structure's name,
 /// category and amount at the moment of issue, plus the concession applied.
@@ -179,6 +180,13 @@ class Invoice {
   });
 
   bool get isVoid => status == InvoiceStatus.voided;
+
+  /// FEE-01-OBS-02: a void invoice is not payable, whatever its stored
+  /// balance; everything that shows "what is still due" uses these.
+  int get dueMinor => isVoid ? 0 : balanceMinor;
+
+  String get balanceDisplay =>
+      isVoid ? 'Not payable' : Money.format(balanceMinor, currency: currency);
 
   /// The year token inside the number (`INV-2026-000012` -> 2026): the
   /// academic year's starting year, reused for this invoice's receipts.

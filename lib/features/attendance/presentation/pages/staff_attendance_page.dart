@@ -119,6 +119,8 @@ class _StaffAttendanceState extends ConsumerState<_StaffAttendance> {
             dayKind: submit.dayKind,
             overrideReason: submit.overrideReason,
             actorId: widget.tenant.user.userId,
+            actorName: widget.tenant.user.name,
+            actorRole: widget.tenant.role.wireValue,
           ),
         );
   }

@@ -461,7 +461,7 @@ void main() {
           charges: {'${_assign('1', tuition).assignmentId}__M-2026-06'},
         );
         expect(plan.proposals.map((p) => p.student.studentId), ['2']);
-        expect(plan.skipped.single.reason, contains('already billed'));
+        expect(plan.skipped.single.reason, startsWith('Already billed for'));
       },
     );
 

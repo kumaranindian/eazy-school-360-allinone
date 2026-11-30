@@ -117,6 +117,7 @@ class _Students implements StudentRepository {
     required String classId,
     required String sectionId,
     String? rollNumber,
+    String? ageOverrideReason,
     required String createdBy,
   }) async {
     admitted.add(student);
@@ -287,6 +288,10 @@ class _Harness {
           name: 'Grade 1',
           displayOrder: 1,
           status: ActivationStatus.active,
+          // The picked child is about 10: inside the range, so no age
+          // override is asked (STU-01-DEF-03 has its own tests).
+          minAge: 8,
+          maxAge: 12,
         ),
       ]),
     ),

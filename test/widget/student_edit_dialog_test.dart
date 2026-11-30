@@ -54,6 +54,27 @@ Future<void> _open(WidgetTester tester, _Repo repo) async {
 }
 
 void main() {
+  testWidgets('STU-01-DEF-04: a PIN code of "abc" is refused under the field', (
+    tester,
+  ) async {
+    final repo = _Repo();
+    await _open(tester, repo);
+    final pin = find.byKey(const ValueKey('student-postal'));
+    await tester.ensureVisible(pin);
+    await tester.enterText(pin, 'abc');
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter a 6-digit PIN code that does not start with 0.'),
+      findsOneWidget,
+    );
+    expect(repo.saved, isEmpty);
+    await tester.enterText(pin, '600001');
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+    expect(repo.saved.single.postalCode, '600001');
+  });
+
   testWidgets('saves the edited details and closes', (tester) async {
     final repo = _Repo();
     await _open(tester, repo);

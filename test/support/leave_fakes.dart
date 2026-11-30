@@ -247,6 +247,20 @@ class FakeLeaveBalanceRepository implements LeaveBalanceRepository {
 
   FakeLeaveBalanceRepository({this.balances = const []});
 
+  /// LV-01-OBS-01: years initialised from policy.
+  final List<String> initialisedYears = [];
+  int createdOnInit = 0;
+
+  @override
+  Future<int> initialiseFromPolicy({
+    required String schoolId,
+    required String branchId,
+    required String academicYearId,
+  }) async {
+    initialisedYears.add(academicYearId);
+    return createdOnInit;
+  }
+
   @override
   Future<LeaveBalance?> getBalance(
     String schoolId,

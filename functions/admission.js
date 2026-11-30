@@ -13,6 +13,8 @@
 // UI hiding a button is never the only guard.
 
 const { assertAdmin } = require('./access');
+const ageRules = require('./age_rules');
+const contact = require('./contact_validation');
 const feeReminders = require('./fee_reminders');
 
 // ---- constants -------------------------------------------------------------
@@ -118,7 +120,60 @@ const enquiryCol = (db, schoolId, branchId) => branchRef(db, schoolId, branchId)
 const historyCol = (db, schoolId, branchId) => branchRef(db, schoolId, branchId).collection('admissionStatusHistory');
 const sequenceDoc = (db, schoolId, branchId, key) => branchRef(db, schoolId, branchId).collection('admissionSequences').doc(key);
 const a_reason = (errors) => Object.entries(errors).map(([k, v]) => `${k} ${v}`).join(', ');
-const reasonOf = (errors) => Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join('; ');
+// ADM-01-OBS-01: users never see an internal path such as "guardians.0.phone".
+const FIELD_LABELS = {
+  'student.firstName': 'Student · First name',
+  'student.lastName': 'Student · Last name',
+  'student.dateOfBirth': 'Student · Date of birth',
+  'student.gender': 'Student · Gender',
+  student: 'Student',
+  dateOfBirth: 'Date of birth',
+  classId: 'Class',
+  academicYearId: 'Academic year',
+  interestedClassId: 'Class',
+  sectionId: 'Section',
+  rollNumber: 'Roll number',
+  admissionDate: 'Admission date',
+  gender: 'Gender',
+  guardian: 'Parent / guardian',
+  guardians: 'Parents / guardians',
+  source: 'Source',
+  previousSchool: 'Previous school',
+  previousClass: 'Previous class',
+  specialRequirements: 'Special requirements',
+  remarks: 'Remarks',
+  nextFollowUpDate: 'Next follow-up',
+  enquiryDate: 'Enquiry date',
+  submissionNotes: 'Notes',
+};
+const GUARDIAN_FIELDS = { name: 'Name', phone: 'Mobile', alternatePhone: 'Alternate mobile', email: 'Email', relationship: 'Relationship' };
+
+/** The label a user sees for an error key. */
+function fieldLabel(key) {
+  const g = /^guardians\.(\d+)\.(\w+)$/.exec(key);
+  if (g) return `Guardian ${Number(g[1]) + 1} · ${GUARDIAN_FIELDS[g[2]] || g[2]}`;
+  if (FIELD_LABELS[key]) return FIELD_LABELS[key];
+  const last = key.split('.').pop();
+  return last.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+}
+
+const reasonOf = (errors) => Object.entries(errors).map(([k, v]) => `${fieldLabel(k)}: ${v}`).join('; ');
+
+/** INVALID_ARGUMENT with readable text and the field keys (the app shows each under its field). */
+const invalidFields = (errors) => ({ error: 'INVALID_ARGUMENT', reason: reasonOf(errors), keys: Object.keys(errors) });
+
+/** The school's country (Regional settings; legacy schools are Indian). */
+async function schoolCountry(db, schoolId) {
+  const s = (await db.collection('schools').doc(schoolId).get()).data();
+  return (s && typeof s.countryCode === 'string' && s.countryCode) || 'IN';
+}
+
+/** A guardian mobile: the shared phone rule (10 digits, optional +91, for Indian schools). */
+function mobileProblem(raw, countryCode) {
+  const r = contact.normalizePhone(raw, countryCode || 'IN');
+  if (r.error) return countryCode === 'IN' || !countryCode ? 'enter a 10-digit mobile number' : 'enter a valid mobile number';
+  return null;
+}
 
 // ---- state machine (pure) --------------------------------------------------
 
@@ -297,7 +352,7 @@ async function saveAdmissionSettings(ctx, uid, token, data) {
   const caller = await authorize(db, uid, token, schoolId, null);
   if (!caller || caller.role !== 'SCHOOL_ADMIN') return { error: 'PERMISSION_DENIED' };
   const parsed = validateSettings(data.settings);
-  if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: reasonOf(parsed.errors) };
+  if (parsed.errors) return invalidFields(parsed.errors);
   const ref = settingsRef(db, schoolId);
   return db.runTransaction(async (tx) => {
     const prev = (await tx.get(ref)).data();
@@ -350,17 +405,17 @@ async function nextNumber(tx, ctx, schoolId, branchId, prefix, year) {
 const lenOk = (s, max) => s.length <= max;
 
 /** Validates the editable part of an enquiry. Returns { errors } or { value }. */
-function validateEnquiry(input, settings, { today } = {}) {
+function validateEnquiry(input, settings, { today, countryCode } = {}) {
   const errors = {};
   const i = input || {};
   const student = i.student || {};
   const firstName = trim(student.firstName);
   const lastName = trim(student.lastName);
-  if (firstName.length < 1 || !lenOk(firstName, 60)) errors['student.firstName'] = 'is required (up to 60 characters)';
-  if (!lenOk(lastName, 60)) errors['student.lastName'] = 'up to 60 characters';
+  if (firstName.length < 1 || !lenOk(firstName, 60)) errors['student.firstName'] = 'enter the first name (up to 60 characters)';
+  if (!lenOk(lastName, 60)) errors['student.lastName'] = 'keep it under 60 characters';
   let dateOfBirth = null;
   if (student.dateOfBirth !== undefined && student.dateOfBirth !== null && student.dateOfBirth !== '') {
-    if (!validDate(student.dateOfBirth)) errors['student.dateOfBirth'] = 'must be a date (yyyy-mm-dd)';
+    if (!validDate(student.dateOfBirth)) errors['student.dateOfBirth'] = 'choose a valid date';
     else if (today && student.dateOfBirth > today) errors['student.dateOfBirth'] = 'cannot be in the future';
     else dateOfBirth = student.dateOfBirth;
   }
@@ -368,27 +423,28 @@ function validateEnquiry(input, settings, { today } = {}) {
   if (gender !== null && !GENDERS.includes(gender)) errors['student.gender'] = 'is not a valid gender';
 
   const academicYearId = trim(i.academicYearId);
-  if (!ID.test(academicYearId)) errors.academicYearId = 'is required';
+  if (!ID.test(academicYearId)) errors.academicYearId = 'choose the academic year';
   else if (settings.academicYearIds.length && !settings.academicYearIds.includes(academicYearId)) errors.academicYearId = 'is not open for admissions';
   const classId = trim(i.interestedClassId);
-  if (!ID.test(classId)) errors.interestedClassId = 'is required';
+  if (!ID.test(classId)) errors.interestedClassId = 'choose the class';
   else if (settings.classIds.length && !settings.classIds.includes(classId)) errors.interestedClassId = 'is not open for admissions';
 
   const source = trim(i.source);
-  if (!settings.sources.includes(source)) errors.source = 'is not an available source';
+  if (!settings.sources.includes(source)) errors.source = 'choose a source from the list';
 
   const guardians = Array.isArray(i.guardians) ? i.guardians : [];
-  if (guardians.length < 1 || guardians.length > 4) errors.guardians = '1-4 guardians';
+  if (guardians.length < 1 || guardians.length > 4) errors.guardians = 'add one to four parents or guardians';
   const cleanGuardians = [];
   guardians.slice(0, 4).forEach((g, idx) => {
     const name = trim(g && g.name);
     const phone = normalizeMobile(g && g.phone);
     const email = trim(g && g.email);
-    if (name.length < 2 || !lenOk(name, 80)) errors[`guardians.${idx}.name`] = 'is required (2-80 characters)';
-    if (phone.length < 7 || phone.length > 15) errors[`guardians.${idx}.phone`] = 'must be a valid mobile number';
-    if (email && (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 120)) errors[`guardians.${idx}.email`] = 'is not a valid email';
+    if (name.length < 2 || !lenOk(name, 80)) errors[`guardians.${idx}.name`] = 'enter the name (2-80 characters)';
+    const phoneProblem = mobileProblem(g && g.phone, countryCode);
+    if (phoneProblem || phone.length < 7 || phone.length > 15) errors[`guardians.${idx}.phone`] = phoneProblem || 'enter a valid mobile number';
+    if (email && (!contact.isEmail(email) || email.length > 120)) errors[`guardians.${idx}.email`] = 'enter a valid email address';
     const alt = trim(g && g.alternatePhone) ? normalizeMobile(g.alternatePhone) : '';
-    if (alt && (alt.length < 7 || alt.length > 15)) errors[`guardians.${idx}.alternatePhone`] = 'must be a valid mobile number';
+    if (alt && (mobileProblem(g.alternatePhone, countryCode) || alt.length < 7 || alt.length > 15)) errors[`guardians.${idx}.alternatePhone`] = mobileProblem(g.alternatePhone, countryCode) || 'enter a valid mobile number';
     cleanGuardians.push({
       name,
       relationship: trim(g && g.relationship).slice(0, 30) || null,
@@ -470,6 +526,29 @@ async function assertEnabled(db, schoolId) {
   return settings.enabled ? settings : null;
 }
 
+/**
+ * STU-01-DEF-03 / ADM-01-DEF-01: the class age band (functions/age_rules.js).
+ * Impossible dates are refused. Outside the band, staff must give an override
+ * reason (`ageOverrideReason`; refused with key AGE_OUT_OF_RANGE until they do);
+ * the public form only flags it for staff. A reason already stored for the
+ * same child, year and class is kept. Returns { error... } or { ageCheck }.
+ */
+async function enquiryAgeCheck(db, { schoolId, branchId, uid, today, dobKey, academicYearId, classId, firstName, overrideReason, previous, publicForm }) {
+  if (!dobKey) return { ageCheck: null };
+  const school = (await db.collection('schools').doc(schoolId).get()).data() || {};
+  const c = await ageRules.classAgeContext(db, schoolId, branchId, academicYearId, classId, school);
+  const p = ageRules.ageProblem({ dobKey, todayKey: today, band: c.band, cutoff: c.cutoff, className: c.className, studentName: firstName, dateFormat: school.dateFormat });
+  if (!p) return { ageCheck: null };
+  if (p.hard) return { error: 'INVALID_ARGUMENT', reason: p.hard, keys: ['student.dateOfBirth'] };
+  const base = { outOfRange: true, age: p.age, minAge: p.band.minAge, maxAge: p.band.maxAge, cutoff: c.cutoff, dateOfBirth: dobKey, academicYearId, classId };
+  if (publicForm) return { ageCheck: { ...base, overrideReason: null, overriddenBy: null } };
+  const kept = previous && previous.overrideReason && previous.dateOfBirth === dobKey && previous.classId === classId && previous.academicYearId === academicYearId;
+  if (kept && (overrideReason === undefined || overrideReason === null || overrideReason === '')) return { ageCheck: previous };
+  const r = ageRules.overrideReasonOf(overrideReason);
+  if (r.error) return { error: 'FAILED_PRECONDITION', reason: p.warning, keys: ['AGE_OUT_OF_RANGE'] };
+  return { ageCheck: { ...base, overrideReason: r.value, overriddenBy: uid } };
+}
+
 /** Creates an enquiry with a server-generated number; flags possible duplicates. */
 async function createEnquiry(ctx, uid, token, data) {
   const { db, now } = ctx;
@@ -483,9 +562,12 @@ async function createEnquiry(ctx, uid, token, data) {
 
   const zone = await schoolZone(db, schoolId);
   const today = civilToday(wall(ctx), zone);
-  const parsed = validateEnquiry(data.enquiry, settings, { today });
-  if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: reasonOf(parsed.errors) };
+  const parsed = validateEnquiry(data.enquiry, settings, { today, countryCode: await schoolCountry(db, schoolId) });
+  if (parsed.errors) return invalidFields(parsed.errors);
   const value = parsed.value;
+  const age = await enquiryAgeCheck(db, { schoolId, branchId, uid, today, dobKey: value.student.dateOfBirth, academicYearId: value.academicYearId, classId: value.interestedClassId, firstName: value.student.firstName, overrideReason: data.enquiry && data.enquiry.ageOverrideReason });
+  if (age.error) return age;
+  value.ageCheck = age.ageCheck;
   const enquiryDate = value.enquiryDate || today;
   const year = enquiryDate.slice(0, 4);
 
@@ -558,14 +640,17 @@ async function updateEnquiry(ctx, uid, token, data) {
   const settings = await loadSettings(db, schoolId);
   const zone = await schoolZone(db, schoolId);
   const today = civilToday(wall(ctx), zone);
-  const parsed = validateEnquiry(data.enquiry, settings, { today });
-  if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: reasonOf(parsed.errors) };
+  const parsed = validateEnquiry(data.enquiry, settings, { today, countryCode: await schoolCountry(db, schoolId) });
+  if (parsed.errors) return invalidFields(parsed.errors);
   return db.runTransaction(async (tx) => {
     const cur = await loadEnquiry(tx, ctx, schoolId, branchId, enquiryId);
     if (!cur) return { error: 'NOT_FOUND' };
     if (TERMINAL.includes(cur.data.status)) return { error: 'FAILED_PRECONDITION', reason: 'a closed enquiry cannot be edited' };
     if (data.baseRevision !== undefined && data.baseRevision !== cur.data.revision) return { error: 'ABORTED', reason: 'changed by someone else; reload' };
     const { enquiryDate, ...rest } = parsed.value;
+    const age = await enquiryAgeCheck(db, { schoolId, branchId, uid, today, dobKey: rest.student.dateOfBirth, academicYearId: rest.academicYearId, classId: rest.interestedClassId, firstName: rest.student.firstName, overrideReason: data.enquiry && data.enquiry.ageOverrideReason, previous: cur.data.ageCheck });
+    if (age.error) return age;
+    rest.ageCheck = age.ageCheck;
     // Once follow-up activities exist the next date is derived from them
     // (admission_activities.js); an edit form never overwrites it.
     if (Number.isInteger(cur.data.activityCount) && cur.data.activityCount > 0) rest.nextFollowUpDate = cur.data.nextFollowUpDate || null;
@@ -666,6 +751,9 @@ module.exports = {
   wall,
   schoolZone,
   reasonOf,
+  invalidFields,
+  fieldLabel,
+  schoolCountry,
   authorize,
   assignableUser,
   loadEnquiry,
@@ -684,6 +772,7 @@ module.exports = {
   resolveManualChange,
   validateSettings,
   validateEnquiry,
+  enquiryAgeCheck,
   duplicateMatches,
   formatNumber,
   nextNumber,

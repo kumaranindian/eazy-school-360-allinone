@@ -7,6 +7,9 @@ import '../../../core/constants/activation_status.dart';
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/errors/error_mapper.dart';
+import '../../../core/regional/dial_codes.dart';
+import '../../../core/validators/validators.dart';
+import '../domain/staff_rules.dart';
 import '../../students/domain/paged_result.dart';
 import '../domain/employment_type.dart';
 import '../domain/staff.dart';
@@ -365,6 +368,105 @@ class FirebaseStaffRepository implements StaffRepository {
     FirestoreFields.createdBy: actorId,
   };
 
+  // ---- One phone and one email per active staff member (STF-01-DEF-02) ----
+
+  DocumentReference<Map<String, dynamic>> _contactDoc(
+    String schoolId,
+    String key,
+  ) => _firestore
+      .collection(FirestoreFields.schoolsCollection)
+      .doc(schoolId)
+      .collection('staffContacts')
+      .doc(key);
+
+  /// The phone stored as +91XXXXXXXXXX for Indian schools, the email in lower
+  /// case: what the reservations (and the rules) compare.
+  Future<Staff> _normalized(Staff staff) async {
+    final school = await _firestore
+        .collection(FirestoreFields.schoolsCollection)
+        .doc(staff.schoolId)
+        .get();
+    final country = school.data()?['countryCode'] as String? ?? 'IN';
+    // E.164 everywhere (+91XXXXXXXXXX for India), so one number has one key.
+    final phone = country == 'IN'
+        ? (Validators.normalizePhone(staff.phone, countryCode: country) ??
+              staff.phone.trim())
+        : toE164(staff.phone, countryCode: country);
+    final email = staff.email?.trim().toLowerCase();
+    return staff.copyWith(
+      phone: phone,
+      email: (email == null || email.isEmpty) ? null : email,
+    );
+  }
+
+  /// Checks the phone / email are free (or already this staff member's) and
+  /// adds their reservations to [batch]; frees the old ones of [before].
+  Future<void> _claimContacts(
+    WriteBatch batch,
+    Staff staff, {
+    Staff? before,
+    String? staffId,
+    required String actorId,
+  }) async {
+    final id = staffId ?? staff.staffId;
+    final wanted = <String, String>{
+      'phone': StaffRules.phoneKey(staff.phone),
+      if ((staff.email ?? '').isNotEmpty)
+        'email': StaffRules.emailKey(staff.email!),
+    };
+    final had = <String, String>{
+      if (before != null) 'phone': StaffRules.phoneKey(before.phone),
+      if (before != null && (before.email ?? '').isNotEmpty)
+        'email': StaffRules.emailKey(before.email!),
+    };
+    for (final MapEntry(key: field, value: key) in wanted.entries) {
+      if (had[field] == key) continue;
+      final ref = _contactDoc(staff.schoolId, key);
+      final held = (await ref.get()).data();
+      if (held != null && held['staffId'] != id) {
+        final holder = await _staffDoc(
+          staff.schoolId,
+          held['branchId'] as String? ?? staff.branchId,
+          held['staffId'] as String,
+        ).get();
+        final h = holder.data();
+        final stillHolds =
+            h != null &&
+            h[FirestoreFields.status] == StaffStatus.active.wireValue &&
+            (field == 'phone'
+                ? StaffRules.phoneKey(h['phone'] as String? ?? '') == key
+                : StaffRules.emailKey(h['email'] as String? ?? '') == key);
+        if (stillHolds) {
+          final name = [
+            h['firstName'],
+            h['lastName'],
+          ].whereType<String>().where((s) => s.trim().isNotEmpty).join(' ');
+          throw ValidationFailure(
+            StaffRules.duplicateMessage(
+              name,
+              h['employeeCode'] as String? ?? '',
+            ),
+            keys: [field],
+          );
+        }
+      }
+      batch.set(ref, {
+        FirestoreFields.schoolId: staff.schoolId,
+        FirestoreFields.branchId: staff.branchId,
+        'staffId': id,
+        'kind': field,
+        FirestoreFields.createdAt: FieldValue.serverTimestamp(),
+        FirestoreFields.createdBy: actorId,
+      });
+    }
+    for (final MapEntry(key: field, value: key) in had.entries) {
+      if (wanted[field] == key) continue;
+      final ref = _contactDoc(staff.schoolId, key);
+      final held = (await ref.get()).data();
+      if (held != null && held['staffId'] == id) batch.delete(ref);
+    }
+  }
+
   // ---- Writes ---------------------------------------------------------------
 
   @override
@@ -380,6 +482,7 @@ class FirebaseStaffRepository implements StaffRepository {
           ? collection.doc()
           : collection.doc(staff.staffId);
       if (staff.staffId.isNotEmpty && (await ref.get()).exists) return ref.id;
+      staff = await _normalized(staff);
       _assertValidCode(staff.employeeCode);
       if (!await isEmployeeCodeAvailable(
         staff.schoolId,
@@ -411,6 +514,7 @@ class FirebaseStaffRepository implements StaffRepository {
       final batch = _firestore.batch()
         ..set(ref, staff.toFirestoreCreate(createdBy: createdBy))
         ..set(codeRef, _codeReservation(staff, ref.id, createdBy));
+      await _claimContacts(batch, staff, staffId: ref.id, actorId: createdBy);
       await batch.commit();
       return ref.id;
     } catch (error, stackTrace) {
@@ -424,6 +528,7 @@ class FirebaseStaffRepository implements StaffRepository {
     required String updatedBy,
   }) async {
     try {
+      staff = await _normalized(staff);
       final ref = _staffDoc(staff.schoolId, staff.branchId, staff.staffId);
       final currentSnapshot = await ref.get();
       if (!currentSnapshot.exists) {
@@ -493,6 +598,9 @@ class FirebaseStaffRepository implements StaffRepository {
         }
       }
 
+      if (current.status == StaffStatus.active) {
+        await _claimContacts(batch, staff, before: current, actorId: updatedBy);
+      }
       batch.update(ref, staff.toFirestoreProfileUpdate(updatedBy: updatedBy));
       await batch.commit();
     } catch (error, stackTrace) {

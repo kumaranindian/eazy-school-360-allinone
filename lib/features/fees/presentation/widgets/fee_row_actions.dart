@@ -37,6 +37,7 @@ Future<void> collectPaymentFor(
       branchId: invoice.branchId,
       collectorId: tenant.user.userId,
       collectorName: tenant.user.name,
+      collectorRole: tenant.role.wireValue,
       invoice: invoice,
     ),
   );

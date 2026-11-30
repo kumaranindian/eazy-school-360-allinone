@@ -1,5 +1,4 @@
 import '../../../../core/regional/school_time.dart';
-import '../../../../core/utils/date_formatting.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -23,6 +22,7 @@ import '../../domain/leave_type.dart';
 import '../../domain/leave_units.dart';
 import '../providers/leave_providers.dart';
 import '../widgets/leave_scope.dart';
+import '../widgets/leave_widgets.dart';
 import '../../../../shared/forms/app_form.dart';
 
 /// `/leave/balances` — find a staff member, see their balances for the year
@@ -109,12 +109,57 @@ class _BalancesState extends ConsumerState<_Balances> {
     }
   }
 
+  bool _initialising = false;
+
+  /// LV-01-OBS-01: creates every missing balance of this year from policy
+  /// (the daily job does the same; this is for "now").
+  Future<void> _initialise() async {
+    final leave = widget.leave;
+    setState(() => _initialising = true);
+    try {
+      final created = await ref
+          .read(leaveBalanceRepositoryProvider)
+          .initialiseFromPolicy(
+            schoolId: leave.schoolId,
+            branchId: leave.branchId,
+            academicYearId: leave.year.academicYearId,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            created == 0
+                ? 'Every staff member already has their balances.'
+                : '$created balances created from the leave policy.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(userMessageFor(e))));
+    } finally {
+      if (mounted) setState(() => _initialising = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final leave = widget.leave;
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
       children: [
+        if (leave.tenant.can(Permission.adjustLeaveBalances))
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              key: const ValueKey('leave-init-balances'),
+              onPressed: _initialising ? null : _initialise,
+              icon: const Icon(Icons.playlist_add_check),
+              label: Text('Initialise ${leave.year.name} from policy'),
+            ),
+          ),
         TextField(
           controller: _search,
           onChanged: _onChanged,
@@ -459,33 +504,10 @@ class _StaffBalancesState extends ConsumerState<_StaffBalances> {
             }
             return Column(
               children: [
-                for (final e in _ledger.items)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      e.type == LedgerEntryType.consume
-                          ? Icons.remove_circle_outline
-                          : Icons.add_circle_outline,
-                    ),
-                    title: Text(
-                      '${e.type.displayName}: '
-                      '${e.type == LedgerEntryType.consume ? '−' : (e.units > 0 ? '+' : '')}'
-                      '${LeaveUnits.formatDays(e.units)}',
-                    ),
-                    subtitle: Text(
-                      [
-                        if ((e.reason ?? '').isNotEmpty) e.reason!,
-                        e.actorName,
-                      ].join(' · '),
-                    ),
-                    trailing: e.at == null
-                        ? null
-                        : Text(
-                            formatInstant(e.at),
-                            style: theme.textTheme.bodySmall,
-                          ),
-                  ),
+                // LV-01-DEF-01: every line, taken and restored, in date
+                // order and linked to its application.
+                for (final e in LeaveLedgerEntry.inOrder(_ledger.items))
+                  LedgerEntryTile(entry: e),
                 if (_ledger.hasMore)
                   TextButton(
                     onPressed: _ledger.loadMore,

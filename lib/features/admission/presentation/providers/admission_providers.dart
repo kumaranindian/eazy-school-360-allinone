@@ -722,6 +722,25 @@ class AdmissionWriteController extends AsyncNotifier<void> {
       }) ??
       false;
 
+  Future<bool> recordDocumentInPerson({
+    required String schoolId,
+    required String branchId,
+    required String enquiryId,
+    required String documentType,
+    String? note,
+  }) async =>
+      await _run(() async {
+        await _repo.recordDocumentInPerson(
+          schoolId: schoolId,
+          branchId: branchId,
+          enquiryId: enquiryId,
+          documentType: documentType,
+          note: note,
+        );
+        return true;
+      }) ??
+      false;
+
   Future<bool> removeDocument({
     required String schoolId,
     required String branchId,

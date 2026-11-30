@@ -215,6 +215,17 @@ class FirebaseAdmissionRepository implements AdmissionRepository {
     } on FirebaseFunctionsException catch (e, st) {
       final cause = (e.details is Map ? (e.details as Map)['cause'] : null)
           ?.toString();
+      // The fields or condition the server named (AGE_OUT_OF_RANGE ...).
+      final keys = [
+        for (final k
+            in ((e.details is Map ? (e.details as Map)['keys'] : null)
+                    as List?) ??
+                const [])
+          k.toString(),
+      ];
+      if (keys.isNotEmpty && cause != null && cause.isNotEmpty) {
+        throw ValidationFailure(_precondition(cause), keys: keys);
+      }
       switch (e.code) {
         case 'invalid-argument':
           throw ValidationFailure(
@@ -913,6 +924,21 @@ class FirebaseAdmissionRepository implements AdmissionRepository {
       'decision': decision,
       'reason': ?reason,
       'baseRevision': ?baseRevision,
+    });
+  }
+
+  @override
+  Future<void> recordDocumentInPerson({
+    required String schoolId,
+    required String branchId,
+    required String enquiryId,
+    required String documentType,
+    String? note,
+  }) async {
+    await _call('recordAdmissionDocumentInPerson', {
+      ..._target(schoolId, branchId, enquiryId),
+      'documentType': documentType,
+      'note': ?note,
     });
   }
 

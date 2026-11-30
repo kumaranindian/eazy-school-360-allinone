@@ -135,10 +135,7 @@ class PayslipView extends StatelessWidget {
         Text(doc.staffName, style: text.headlineSmall),
         if (doc.employeeCode.isNotEmpty)
           Text('Employee code ${doc.employeeCode}', style: text.bodySmall),
-        Text(
-          'Paid ${daysText(doc.paidDays)} of ${doc.workingDays} school days',
-          key: const ValueKey('payslip-days'),
-        ),
+        Text(doc.paidDaysLabel, key: const ValueKey('payslip-days')),
         const SizedBox(height: AppSpacing.md),
         Card(
           child: Padding(

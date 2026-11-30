@@ -9,7 +9,6 @@ import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/permissions/permission.dart';
 import '../../../../core/permissions/user_role.dart';
-import '../../../../shared/dialogs/app_dialog.dart';
 import '../../../users/domain/login_provisioning.dart';
 import '../../../users/presentation/providers/login_access_providers.dart';
 import '../../../users/presentation/widgets/login_selection_bar.dart';
@@ -162,19 +161,17 @@ class _StaffListState extends ConsumerState<_StaffList> with ReloadOnReturn {
     final chosen = _controller.items.where(
       (s) => _selected.contains(s.staffId),
     );
-    final done = await showAdaptiveAppDialog<bool>(
+    // One dialog at a time (STU-01-OBS-03).
+    final done = await showProvisionLoginsDialog(
       context: context,
-      barrierDismissible: false,
-      builder: (_) => ProvisionLoginsDialog(
-        schoolId: widget.schoolId,
-        branchId: widget.branchId,
-        kind: LoginKind.staff,
-        canGrantBranchAdmin: widget.isSchoolAdmin,
-        people: [
-          for (final s in chosen)
-            (id: s.staffId, name: s.displayName, email: s.email),
-        ],
-      ),
+      schoolId: widget.schoolId,
+      branchId: widget.branchId,
+      kind: LoginKind.staff,
+      canGrantBranchAdmin: widget.isSchoolAdmin,
+      people: [
+        for (final s in chosen)
+          (id: s.staffId, name: s.displayName, email: s.email),
+      ],
     );
     if (done == true && mounted) {
       setState(() {

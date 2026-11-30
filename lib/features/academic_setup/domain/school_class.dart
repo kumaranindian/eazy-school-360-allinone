@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/activation_status.dart';
 import '../../../core/constants/firestore_fields.dart';
+import 'age_band_rules.dart';
 
 /// A `.../academicYears/{yearId}/classes/{id}` document — e.g. "Class 5".
 /// Named `SchoolClass` (not `Class`) purely to avoid confusion with Dart's
@@ -20,6 +21,11 @@ class SchoolClass {
   final String? code;
   final int displayOrder;
   final ActivationStatus status;
+
+  /// The admission age range in whole years (STU-01-DEF-03); null = derived
+  /// from the name (see [AgeBandRules.defaultBand]).
+  final int? minAge;
+  final int? maxAge;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final String? createdBy;
@@ -34,6 +40,8 @@ class SchoolClass {
     this.code,
     required this.displayOrder,
     required this.status,
+    this.minAge,
+    this.maxAge,
     this.createdAt,
     this.updatedAt,
     this.createdBy,
@@ -58,6 +66,8 @@ class SchoolClass {
       status: ActivationStatus.fromWireValue(
         data[FirestoreFields.status] as String,
       ),
+      minAge: (data['minAge'] as num?)?.toInt(),
+      maxAge: (data['maxAge'] as num?)?.toInt(),
       createdAt: (data[FirestoreFields.createdAt] as Timestamp?)?.toDate(),
       updatedAt: (data[FirestoreFields.updatedAt] as Timestamp?)?.toDate(),
       createdBy: data[FirestoreFields.createdBy] as String?,
@@ -74,6 +84,8 @@ class SchoolClass {
       'code': code,
       'displayOrder': displayOrder,
       FirestoreFields.status: status.wireValue,
+      'minAge': minAge,
+      'maxAge': maxAge,
       FirestoreFields.createdAt: FieldValue.serverTimestamp(),
       FirestoreFields.updatedAt: FieldValue.serverTimestamp(),
       FirestoreFields.createdBy: createdBy,
@@ -87,8 +99,14 @@ class SchoolClass {
       'code': code,
       'displayOrder': displayOrder,
       FirestoreFields.status: status.wireValue,
+      'minAge': minAge,
+      'maxAge': maxAge,
       FirestoreFields.updatedAt: FieldValue.serverTimestamp(),
       FirestoreFields.updatedBy: updatedBy,
     };
   }
+
+  /// The band used for admissions: stored, else from the name.
+  AgeBand? get ageBand =>
+      AgeBandRules.bandOf(minAge: minAge, maxAge: maxAge, name: name);
 }

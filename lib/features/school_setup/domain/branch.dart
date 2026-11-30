@@ -129,6 +129,20 @@ class Branch {
     };
   }
 
+  /// The details as the `saveBranch` callable takes them (no status: that
+  /// is `setBranchStatus`, with a reason).
+  Map<String, dynamic> toCallable() => {
+    FirestoreFields.name: name,
+    'code': code,
+    'email': email,
+    'phone': phone,
+    'addressLine1': addressLine1,
+    'addressLine2': addressLine2,
+    'city': city,
+    'state': state,
+    'postalCode': postalCode,
+  };
+
   Map<String, dynamic> _profileFields() {
     return {
       FirestoreFields.name: name,

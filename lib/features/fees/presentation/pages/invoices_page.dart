@@ -392,7 +392,7 @@ class _InvoicesState extends ConsumerState<_Invoices> {
                                   '${i.invoiceNumber} · ${i.studentName}',
                                 ),
                                 subtitle: Text(
-                                  '${i.periodLabel} · due ${FeeDates.display(i.dueDateKey)}\nBalance ${Money.format(i.balanceMinor, currency: i.currency)} of ${Money.format(i.payableMinor, currency: i.currency)}',
+                                  '${i.periodLabel} · due ${FeeDates.display(i.dueDateKey)}\n${i.isVoid ? 'Not payable (void)' : 'Balance ${i.balanceDisplay} of ${Money.format(i.payableMinor, currency: i.currency)}'}',
                                 ),
                                 isThreeLine: true,
                                 trailing: InvoiceStatusChip(

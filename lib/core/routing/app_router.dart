@@ -187,6 +187,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return AppRoutes.dashboard;
       }
 
+      // First sign-in with an admin-set / derived password: replace it first.
+      // Checked BEFORE the "signed in -> dashboard" step below, so straight
+      // after signing in nothing else opens and no data is queried
+      // (PAR-01-DEF-01 / STF-01-DEF-06; the rules deny the data meanwhile).
+      if (tenant.user.login?.mustChangePassword == true &&
+          !ref.read(initialPasswordGateDismissedProvider)) {
+        AppLogger.trace(
+          'redirect to change-password (mustChangePassword) from $path',
+          tag: 'Router',
+        );
+        return path == AppRoutes.changePassword
+            ? null
+            : AppRoutes.changePassword;
+      }
+
       const signedOutOrOnboardingPaths = {
         '/',
         AppRoutes.login,
@@ -208,17 +223,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             : AppRoutes.dashboard;
       }
 
-      // First sign-in with an admin-set / derived password: replace it first.
-      if (tenant.user.login?.mustChangePassword == true &&
-          !ref.read(initialPasswordGateDismissedProvider)) {
-        AppLogger.trace(
-          'redirect to change-password (mustChangePassword) from $path',
-          tag: 'Router',
-        );
-        return path == AppRoutes.changePassword
-            ? null
-            : AppRoutes.changePassword;
-      }
       if (path == AppRoutes.changePassword) return AppRoutes.dashboard;
 
       final requiredPermission = AppRoutes.requiredPermissions[path];

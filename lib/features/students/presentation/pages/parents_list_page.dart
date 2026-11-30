@@ -108,19 +108,17 @@ class _ParentsListPageState extends ConsumerState<ParentsListPage>
   }
 
   Future<void> _giveLogins(String schoolId, String branchId) async {
-    final done = await showAdaptiveAppDialog<bool>(
+    // One dialog at a time (STU-01-OBS-03).
+    final done = await showProvisionLoginsDialog(
       context: context,
-      barrierDismissible: false,
-      builder: (_) => ProvisionLoginsDialog(
-        schoolId: schoolId,
-        branchId: branchId,
-        kind: LoginKind.parent,
-        people: [
-          for (final p in _controller.items)
-            if (_selected.contains(p.parentId))
-              (id: p.parentId, name: p.displayName, email: p.email),
-        ],
-      ),
+      schoolId: schoolId,
+      branchId: branchId,
+      kind: LoginKind.parent,
+      people: [
+        for (final p in _controller.items)
+          if (_selected.contains(p.parentId))
+            (id: p.parentId, name: p.displayName, email: p.email),
+      ],
     );
     if (done == true && mounted) {
       setState(() {

@@ -420,6 +420,7 @@ class _FakeStudents implements StudentRepository {
     required String classId,
     required String sectionId,
     String? rollNumber,
+    String? ageOverrideReason,
     required String createdBy,
   }) async {
     admitted.add(student.admissionNumber);

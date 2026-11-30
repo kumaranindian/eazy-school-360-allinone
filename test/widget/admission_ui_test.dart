@@ -495,6 +495,63 @@ void main() {
       expect(find.text('Save enquiry'), findsOneWidget, reason: 'still here');
       expect(find.byType(SnackBar), findsOneWidget);
     });
+
+    testWidgets(
+      'ADM-01-OBS-01: an invalid mobile and email are caught under the field',
+      (tester) async {
+        final repo = await _pump(
+          tester,
+          path: '/admissions/enquiries/new',
+          size: _tall,
+        );
+        await _fillValidForm(tester);
+        await tester.enterText(
+          find.byKey(const ValueKey('enquiry-guardians.0.phone')),
+          '12345',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('enquiry-guardians.0.email')),
+          'meena@',
+        );
+        await tester.ensureVisible(find.text('Save enquiry'));
+        await tester.tap(find.text('Save enquiry'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Enter a 10-digit phone number (optionally starting with +91).',
+          ),
+          findsOneWidget,
+        );
+        expect(repo.created, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'ADM-01-OBS-01: a server refusal lands under its field, never as a raw path',
+      (tester) async {
+        final repo = FakeAdmissionRepository()
+          ..failWith = const ValidationFailure(
+            'Guardian 1 · Mobile: enter a 10-digit mobile number',
+            keys: ['guardians.0.phone'],
+          );
+        await _pump(
+          tester,
+          path: '/admissions/enquiries/new',
+          size: _tall,
+          repo: repo,
+        );
+        await _fillValidForm(tester);
+        await tester.ensureVisible(find.text('Save enquiry'));
+        await tester.tap(find.text('Save enquiry'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Guardian 1 · Mobile: enter a 10-digit mobile number'),
+          findsOneWidget,
+        );
+        expect(find.byType(SnackBar), findsNothing);
+        expect(find.textContaining('guardians.0'), findsNothing);
+      },
+    );
   });
 
   group('enquiry details', () {
@@ -2178,7 +2235,7 @@ void main() {
       (tester) async {
         final w = await open(tester);
         w.picker.next = PickedDocument('birth.pdf', _bytes(1000));
-        await tester.tap(_btn('Upload').first);
+        await tester.tap(_btn('Upload file').first);
         await tester.pumpAndSettle();
         final r = w.repo.uploadRequests.single;
         expect(
@@ -2203,7 +2260,7 @@ void main() {
     testWidgets('a photograph is picked as an image only', (tester) async {
       final w = await open(tester);
       w.picker.next = PickedDocument('child.png', _bytes(500));
-      await tester.tap(_btn('Upload').at(1));
+      await tester.tap(_btn('Upload file').at(1));
       await tester.pumpAndSettle();
       expect(w.picker.asked, [true]);
       expect(w.repo.uploadRequests.single.type, 'STUDENT_PHOTO');
@@ -2214,7 +2271,7 @@ void main() {
       final w = await open(tester);
       w.store.failUploads = 2;
       w.picker.next = PickedDocument('birth.pdf', _bytes(100));
-      await tester.tap(_btn('Upload').first);
+      await tester.tap(_btn('Upload file').first);
       await tester.pumpAndSettle();
       expect(w.store.attempts, 3);
       expect(w.repo.confirmedDocuments, ['doc-new']);
@@ -2231,7 +2288,7 @@ void main() {
         final w = await open(tester);
         w.store.failUploads = 5;
         w.picker.next = PickedDocument('birth.pdf', _bytes(100));
-        await tester.tap(_btn('Upload').first);
+        await tester.tap(_btn('Upload file').first);
         await tester.pumpAndSettle();
         expect(w.store.attempts, 3);
         expect(w.repo.confirmedDocuments, isEmpty);
@@ -2244,7 +2301,7 @@ void main() {
       final w = await open(tester);
       w.repo.confirmFailsWith = StateError('mismatch');
       w.picker.next = PickedDocument('birth.pdf', _bytes(100));
-      await tester.tap(_btn('Upload').first);
+      await tester.tap(_btn('Upload file').first);
       await tester.pumpAndSettle();
       expect(w.store.uploads, hasLength(1));
       expect(find.text('Document uploaded.'), findsNothing);
@@ -2261,7 +2318,7 @@ void main() {
           PickedDocument('virus.exe', _bytes(10)),
         ]) {
           w.picker.next = f;
-          await tester.tap(_btn('Upload').first);
+          await tester.tap(_btn('Upload file').first);
           await tester.pumpAndSettle();
           expect(find.byType(SnackBar), findsOneWidget, reason: f.name);
           ScaffoldMessenger.of(
@@ -2270,7 +2327,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         w.picker.next = PickedDocument('photo.pdf', _bytes(10));
-        await tester.tap(_btn('Upload').at(1));
+        await tester.tap(_btn('Upload file').at(1));
         await tester.pumpAndSettle();
         expect(w.repo.uploadRequests, isEmpty);
         expect(w.store.attempts, 0);
@@ -2279,7 +2336,7 @@ void main() {
 
     testWidgets('closing the picker uploads nothing', (tester) async {
       final w = await open(tester);
-      await tester.tap(_btn('Upload').first);
+      await tester.tap(_btn('Upload file').first);
       await tester.pumpAndSettle();
       expect(w.repo.uploadRequests, isEmpty);
     });
@@ -2380,7 +2437,7 @@ void main() {
         documents: [fakeDocument('d1', status: DocumentStatus.verified)],
       );
       expect(find.text('View'), findsOneWidget);
-      for (final a in ['Upload', 'Verify', 'Reject', 'Remove']) {
+      for (final a in ['Upload file', 'Verify', 'Reject', 'Remove']) {
         expect(find.text(a), findsNothing, reason: a);
       }
     });

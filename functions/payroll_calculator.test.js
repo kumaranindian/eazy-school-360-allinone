@@ -225,5 +225,112 @@ test('paid halves plus unpaid halves always equal the school-day halves (propert
     assert.ok(r.netMinor >= 0 && r.grossMinor >= r.deductionsMinor, `case ${t}`);
     assert.ok(r.lines.every((l) => Number.isSafeInteger(l.amountMinor) && l.amountMinor >= 0), `case ${t}`);
     assert.ok(r.paidHalves >= 0 && r.unpaidHalves >= 0, `case ${t}`);
+    // the day counts (printed on the payslip) add up to the school days and to the paid / not paid days
+    const d = r.days;
+    const counted = d.present + d.late + d.halfDay + d.absent + d.unmarked + d.paidLeave + d.unpaidLeave + d.notEmployed;
+    assert.equal(counted, 21, `case ${t}: counts add up`);
   }
+});
+
+test('the day counts reconcile with the paid and not paid days (property, per policy)', () => {
+  const statuses = [undefined, 'PRESENT', 'LATE', 'HALF_DAY', 'ABSENT'];
+  const halfs = ['NONE', 'FIRST', 'SECOND'];
+  const pay = ['PAID', 'UNPAID', 'NA'];
+  let seed = 777;
+  const rnd = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), seed % n);
+  for (let t = 0; t < 400; t++) {
+    const attendance = {};
+    for (const d of DAYS) {
+      const s = statuses[rnd(statuses.length)];
+      if (s) attendance[d] = s;
+    }
+    const leave = Array.from({ length: rnd(4) }, () => ({ dateKeys: DAYS.filter(() => rnd(6) === 0), halfDay: halfs[rnd(3)], payType: pay[rnd(3)] }));
+    const employment = rnd(4) === 0 ? { from: DAYS[rnd(21)] } : {};
+    const policy = rnd(2) ? 'PAID' : 'UNPAID';
+    const r = run({ attendance, leave, employment, settings: { unmarkedDays: policy } });
+    const d = r.days;
+    const paid = d.present + d.late + d.halfDay / 2 + d.paidLeave + (policy === 'PAID' ? d.unmarked : 0);
+    assert.equal(paid, r.paidDays, `case ${t}: paid`);
+    assert.equal(21 - paid, r.unpaidDays, `case ${t}: not paid`);
+  }
+});
+
+test('a half-day leave counts the other half of the day by its attendance mark', () => {
+  let r = run({ attendance: allPresent(), leave: [{ dateKeys: ['2026-11-02'], halfDay: 'FIRST', payType: 'UNPAID' }] });
+  assert.equal(r.days.unpaidLeave, 0.5);
+  assert.equal(r.days.present, 20.5);
+  const att = allPresent();
+  att['2026-11-02'] = 'ABSENT';
+  r = run({ attendance: att, leave: [{ dateKeys: ['2026-11-02'], halfDay: 'SECOND', payType: 'PAID' }] });
+  assert.equal(r.days.paidLeave, 0.5);
+  assert.equal(r.days.absent, 0.5);
+  const unmarked = allPresent();
+  delete unmarked['2026-11-02'];
+  r = run({ attendance: unmarked, leave: [{ dateKeys: ['2026-11-02'], halfDay: 'FIRST', payType: 'PAID' }] });
+  assert.equal(r.days.unmarked, 0.5);
+});
+
+// ---- rule 7: calendar-day basis (paid holidays and weekly offs) ----
+// November 2026 with the 10th and 24th as holidays: 30 days = 19 school days + 9 weekly offs + 2 holidays.
+const HOLS = [{ date: '2026-11-10', type: 'FESTIVAL', status: 'ACTIVE' }, { date: '2026-11-24', type: 'PUBLIC', status: 'ACTIVE' }];
+const CAL = cal.monthCalendar('2026-11', null, HOLS);
+const HDAYS = cal.workingDatesOf('2026-11', null, HOLS);
+const BASIC = [{ componentId: 'basic', name: 'Basic', kind: 'EARNING', calc: 'FIXED', amountMinor: 3000000 }];
+const calRun = (o = {}) => calculateMonth({ workingDates: HDAYS, calendar: CAL, lines: BASIC, attendance: present(HDAYS), ...o });
+
+test('calendar basis: holidays and weekly offs are paid days; the month counts every calendar day', () => {
+  const r = calRun();
+  assert.deepEqual([r.basis, r.workingDays, r.totalDays, r.paidDays, r.unpaidDays], ['CALENDAR', 19, 30, 30, 0]);
+  assert.deepEqual([r.days.present, r.days.holiday, r.days.weeklyOff], [19, 2, 9]);
+  assert.equal(r.grossMinor, 3000000, 'a full month pays the structure exactly');
+  assert.equal(r.dayRows.length, 30);
+  assert.deepEqual(r.dayRows.find((d) => d.date === '2026-11-10'), { date: '2026-11-10', paidHalves: 2, unpaidHalves: 0, note: 'HOLIDAY' });
+  assert.equal(r.dayRows.find((d) => d.date === '2026-11-01').note, 'WEEKLY_OFF');
+  assert.deepEqual(r.dayRows.map((d) => d.date), [...r.dayRows.map((d) => d.date)].sort(), 'in date order');
+});
+
+test('calendar basis: two absent days cost 2/30, not 2/school days', () => {
+  const att = present(HDAYS);
+  att['2026-11-02'] = 'ABSENT';
+  att['2026-11-03'] = 'ABSENT';
+  const r = calRun({ attendance: att });
+  assert.deepEqual([r.paidDays, r.unpaidDays], [28, 2]);
+  assert.equal(r.grossMinor, 2800000, '30,000 x 28/30');
+});
+
+test('calendar basis: no sandwich rule; a weekly off between two absences stays paid', () => {
+  const att = present(HDAYS);
+  att['2026-11-06'] = 'ABSENT'; // Friday
+  att['2026-11-09'] = 'ABSENT'; // Monday
+  const r = calRun({ attendance: att });
+  assert.equal(r.days.weeklyOff, 9, 'the 7th and 8th are still paid');
+  assert.equal(r.unpaidDays, 2);
+});
+
+test('calendar basis: holidays and offs outside the employment window are not paid', () => {
+  const r = calRun({ employment: { from: '2026-11-16' } });
+  // 16th-30th = 15 days paid (including the 24th holiday and 4 weekend days); 1st-15th not employed
+  assert.deepEqual([r.paidDays, r.unpaidDays, r.days.notEmployed], [15, 15, 15]);
+  assert.deepEqual([r.days.holiday, r.days.weeklyOff], [1, 4]);
+  assert.equal(r.grossMinor, 1500000);
+  const left = calRun({ employment: { to: '2026-11-10' } });
+  assert.deepEqual([left.paidDays, left.days.holiday, left.days.weeklyOff], [10, 1, 3]);
+});
+
+test('calendar basis: the day counts always add up to the days in the month', () => {
+  const att = present(HDAYS);
+  att['2026-11-02'] = 'ABSENT';
+  att['2026-11-03'] = 'HALF_DAY';
+  delete att['2026-11-04'];
+  const r = calRun({ attendance: att, leave: [{ dateKeys: ['2026-11-05'], halfDay: 'FIRST', payType: 'UNPAID' }], employment: { to: '2026-11-27' } });
+  const d = r.days;
+  const counted = d.present + d.late + d.halfDay + d.absent + d.unmarked + d.paidLeave + d.unpaidLeave + d.notEmployed + d.future + d.holiday + d.weeklyOff;
+  assert.equal(counted, r.totalDays);
+  assert.equal(r.paidDays + r.unpaidDays, r.totalDays);
+});
+
+test('without a calendar the older school-day basis is unchanged', () => {
+  const r = run({ attendance: allPresent() });
+  assert.deepEqual([r.basis, r.totalDays, r.workingDays], ['SCHOOL_DAYS', 21, 21]);
+  assert.equal(r.days.holiday, undefined);
 });

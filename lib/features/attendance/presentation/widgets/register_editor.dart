@@ -290,18 +290,11 @@ class _RegisterEditorState extends State<RegisterEditor> {
                     for (final h in history.reversed)
                       ListTile(
                         dense: true,
-                        title: Text(
-                          '${h.previousStatus?.displayName ?? 'Not marked'} → ${h.newStatus.displayName}',
-                        ),
-                        subtitle: Text(
-                          [
-                            if (h.changedAt != null) formatInstant(h.changedAt),
-                            if ((h.reason ?? '').isNotEmpty)
-                              'Reason: ${h.reason}',
-                            if ((h.newRemarks ?? '').isNotEmpty)
-                              'Remarks: ${h.newRemarks}',
-                          ].join(' · '),
-                        ),
+                        // ATT-01-OBS-03: old → new · reason · who · when.
+                        title: Text(h.describe(formatInstant)),
+                        subtitle: (h.newRemarks ?? '').isEmpty
+                            ? null
+                            : Text('Remarks: ${h.newRemarks}'),
                       ),
                   ],
                 ),

@@ -2,6 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/tenant/school_country.dart';
+import '../../../../core/validators/validators.dart';
+import '../../../../shared/forms/server_field_errors.dart';
+import '../../../../core/errors/app_failure.dart';
+import '../../../academic_setup/presentation/widgets/age_override_dialog.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/regional/school_time.dart';
@@ -33,6 +38,16 @@ class EnquiryFormPage extends ConsumerStatefulWidget {
 
 class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
   final _form = GlobalKey<FormState>();
+
+  /// Server refusals shown under their field (ADM-01-OBS-01).
+  final _serverErrors = ServerFieldErrors();
+  static const _serverFields = [
+    'guardians.0.name',
+    'guardians.0.phone',
+    'guardians.0.email',
+    'guardians.1.name',
+    'guardians.1.phone',
+  ];
   final _first = TextEditingController();
   final _last = TextEditingController();
   final _g1Name = TextEditingController();
@@ -161,7 +176,28 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
       remarks: _t(_remarks),
       nextFollowUpDate: _derivedFollowUp ? null : _followUp,
       enquiryDate: widget.enquiryId == null ? _enquiryDate : null,
+      ageOverrideReason: _ageReason,
     );
+  }
+
+  /// STU-01-DEF-03 / ADM-01-DEF-01: the reason for a child outside the class
+  /// age range, asked when the server refuses with AGE_OUT_OF_RANGE.
+  String? _ageReason;
+
+  /// Asks for the reason after an age refusal; true = save again.
+  Future<bool> _askAgeReason() async {
+    final err = ref.read(admissionWriteControllerProvider).error;
+    if (err is! ValidationFailure || !err.keys.contains('AGE_OUT_OF_RANGE')) {
+      return false;
+    }
+    final reason = await showAgeOverrideDialog(
+      context,
+      warning: err.message,
+      initialReason: _ageReason,
+    );
+    if (reason == null || !mounted) return false;
+    _ageReason = reason;
+    return true;
   }
 
   String _iso(DateTime d) =>
@@ -196,7 +232,11 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
         input: _input(),
       );
       if (!mounted) return;
-      if (created == null) return _showError();
+      if (created == null) {
+        if (await _askAgeReason()) return _save(schoolId, branchId);
+        if (!mounted) return;
+        return _showError();
+      }
       context.showSnackBar(
         created.duplicateOf.isEmpty
             ? 'Enquiry ${created.enquiryNumber} saved.'
@@ -213,7 +253,11 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
         baseRevision: _baseRevision,
       );
       if (!mounted) return;
-      if (!ok) return _showError();
+      if (!ok) {
+        if (await _askAgeReason()) return _save(schoolId, branchId);
+        if (!mounted) return;
+        return _showError();
+      }
       context.showSnackBar('Enquiry updated.');
       context.pop();
     }
@@ -221,6 +265,10 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
 
   void _showError() {
     final err = ref.read(admissionWriteControllerProvider).error;
+    if (_serverErrors.apply(err, _serverFields)) {
+      _form.currentState?.validate(); // AppForm scrolls to the field
+      return;
+    }
     context.showSnackBar(
       err == null ? 'Could not save the enquiry.' : userMessageFor(err),
       isError: true,
@@ -313,13 +361,30 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
           bool required = false,
           TextInputType? type,
           int maxLines = 1,
-        }) => TextFormField(
-          controller: c,
-          decoration: InputDecoration(labelText: required ? '$label *' : label),
-          keyboardType: type,
-          maxLines: maxLines,
-          validator: required ? (v) => _required(v, label) : null,
-        );
+          String? Function(String?)? validator,
+          String? serverKey,
+        }) {
+          final own =
+              validator ??
+              (required ? (String? v) => _required(v, label) : null);
+          return TextFormField(
+            key: serverKey == null ? null : ValueKey('enquiry-$serverKey'),
+            controller: c,
+            decoration: InputDecoration(
+              labelText: required ? '$label *' : label,
+              errorMaxLines: 3,
+            ),
+            keyboardType: type,
+            maxLines: maxLines,
+            onChanged: serverKey == null
+                ? null
+                : (_) => _serverErrors.clear(serverKey),
+            validator: serverKey == null
+                ? own
+                : _serverErrors.wrap(serverKey, own),
+          );
+        }
+
         Widget dateField(
           String label,
           String? value,
@@ -397,7 +462,12 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
                                         _dob,
                                         (v) => _dob = v,
                                         first: DateTime(now.year - 25),
-                                        last: now,
+                                        // STU-01-DEF-03: at least 2 years old.
+                                        last: DateTime(
+                                          now.year - 2,
+                                          now.month,
+                                          now.day,
+                                        ),
                                       ),
                                       DropdownButtonFormField<String>(
                                         value: _gender,
@@ -572,21 +642,43 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
                                     ),
                                     const SizedBox(height: 12),
                                     two(
-                                      field(_g1Name, 'Name', required: true),
+                                      field(
+                                        _g1Name,
+                                        'Name',
+                                        required: true,
+                                        serverKey: 'guardians.0.name',
+                                      ),
                                       field(_g1Relation, 'Relationship'),
                                     ),
                                     const SizedBox(height: 12),
                                     two(
+                                      // ADM-01-OBS-01: the shared phone and
+                                      // email rules, before submitting.
                                       field(
                                         _g1Phone,
                                         'Mobile',
                                         required: true,
                                         type: TextInputType.phone,
+                                        serverKey: 'guardians.0.phone',
+                                        validator: (v) =>
+                                            (v ?? '').trim().isEmpty
+                                            ? 'Mobile is required'
+                                            : Validators.phone(
+                                                v,
+                                                countryCode: schoolCountryCode(
+                                                  ref,
+                                                ),
+                                              ),
                                       ),
                                       field(
                                         _g1Email,
                                         'Email',
                                         type: TextInputType.emailAddress,
+                                        serverKey: 'guardians.0.email',
+                                        validator: (v) =>
+                                            (v ?? '').trim().isEmpty
+                                            ? null
+                                            : Validators.email(v),
                                       ),
                                     ),
                                     const SizedBox(height: 16),
@@ -598,11 +690,20 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
                                     ),
                                     const SizedBox(height: 8),
                                     two(
-                                      field(_g2Name, 'Name'),
+                                      field(
+                                        _g2Name,
+                                        'Name',
+                                        serverKey: 'guardians.1.name',
+                                      ),
                                       field(
                                         _g2Phone,
                                         'Mobile',
                                         type: TextInputType.phone,
+                                        serverKey: 'guardians.1.phone',
+                                        validator: (v) => Validators.phone(
+                                          v,
+                                          countryCode: schoolCountryCode(ref),
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(height: 16),

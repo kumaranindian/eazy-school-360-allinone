@@ -1,8 +1,10 @@
 import '../../../../core/utils/date_formatting.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../core/theme/app_spacing.dart';
 import '../../domain/leave_application.dart';
+import '../../domain/leave_balance.dart';
 import '../../domain/leave_enums.dart';
 import '../../domain/leave_units.dart';
 import '../../../../shared/forms/app_form.dart';
@@ -178,4 +180,41 @@ Future<String?> askLeaveRemarks(
       ],
     ),
   );
+}
+
+/// One leave ledger line (LV-01-DEF-01): "Leave taken: −1 day", who and why,
+/// when, and a link to the application it belongs to.
+class LedgerEntryTile extends StatelessWidget {
+  final LeaveLedgerEntry entry;
+  const LedgerEntryTile({super.key, required this.entry});
+
+  @override
+  Widget build(BuildContext context) {
+    final e = entry;
+    final app = e.applicationId;
+    return ListTile(
+      key: ValueKey('ledger-${e.entryId}'),
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        e.signedUnits < 0
+            ? Icons.remove_circle_outline
+            : Icons.add_circle_outline,
+      ),
+      title: Text(e.label),
+      subtitle: Text(
+        [
+          if ((e.reason ?? '').isNotEmpty) e.reason!,
+          e.actorName,
+          if (e.at != null) formatInstant(e.at),
+        ].join(' · '),
+      ),
+      trailing: app == null
+          ? null
+          : TextButton(
+              onPressed: () => context.push('/leave/applications/$app'),
+              child: const Text('Application'),
+            ),
+    );
+  }
 }

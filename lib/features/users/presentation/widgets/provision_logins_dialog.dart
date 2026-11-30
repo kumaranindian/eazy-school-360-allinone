@@ -21,6 +21,10 @@ typedef LoginCandidate = ({String id, String name, String? email});
 /// Opens [ProvisionLoginsDialog] (it cannot be dismissed mid-run). True
 /// when the admin closed it with "Done" after a run; null when they
 /// cancelled before giving any login.
+///
+/// STU-01-OBS-03: only one is ever open. A second call while one is showing
+/// (a double tap on "Give login access", two buttons) returns null at once,
+/// so "Done" closes the whole flow instead of revealing a second dialog.
 Future<bool?> showProvisionLoginsDialog({
   required BuildContext context,
   required String schoolId,
@@ -28,17 +32,30 @@ Future<bool?> showProvisionLoginsDialog({
   required LoginKind kind,
   required List<LoginCandidate> people,
   bool canGrantBranchAdmin = false,
-}) => showAdaptiveAppDialog<bool>(
-  context: context,
-  barrierDismissible: false,
-  builder: (_) => ProvisionLoginsDialog(
-    schoolId: schoolId,
-    branchId: branchId,
-    kind: kind,
-    people: people,
-    canGrantBranchAdmin: canGrantBranchAdmin,
-  ),
-);
+}) async {
+  if (provisionLoginsDialogOpen) return null;
+  provisionLoginsDialogOpen = true;
+  try {
+    return await showAdaptiveAppDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ProvisionLoginsDialog(
+        schoolId: schoolId,
+        branchId: branchId,
+        kind: kind,
+        people: people,
+        canGrantBranchAdmin: canGrantBranchAdmin,
+      ),
+    );
+  } finally {
+    provisionLoginsDialogOpen = false;
+  }
+}
+
+/// Whether a "Give login access" dialog is showing (see
+/// [showProvisionLoginsDialog]).
+@visibleForTesting
+bool provisionLoginsDialogOpen = false;
 
 /// Confirms, runs and reports "give login access" for one or many staff or
 /// parents. Each person ends up with their own outcome; nobody is changed
@@ -116,6 +133,9 @@ class _ProvisionLoginsDialogState extends ConsumerState<ProvisionLoginsDialog> {
 
   @override
   void dispose() {
+    // However the dialog went away (Done, Cancel, or its route removed), the
+    // next one may open (STU-01-OBS-03).
+    provisionLoginsDialogOpen = false;
     for (final c in _emailControllers.values) {
       c.dispose();
     }

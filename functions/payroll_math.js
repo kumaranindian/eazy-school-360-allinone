@@ -20,6 +20,12 @@ function percentOf(base, bp) {
   return Number((n + 5000n) / 10000n);
 }
 
+/** A percentage line's amount: [percentOf] its basis, never above [capMinor] (FEE-05-OBS-01). */
+function cappedPercent(base, bp, capMinor) {
+  const v = percentOf(base, bp);
+  return Number.isSafeInteger(capMinor) && capMinor > 0 && v > capMinor ? capMinor : v;
+}
+
 /**
  * Validates a structure's lines and works out each amount, the gross, the deductions and the net.
  * Returns { errors } (field -> message) or { lines, grossMinor, deductionsMinor, netMinor }; each returned
@@ -49,7 +55,8 @@ function evaluate(input) {
       if (!Number.isSafeInteger(l.percentBp) || l.percentBp < 1 || l.percentBp > MAX_BP) errors[`${at}.percentBp`] = 'between 0.01% and 100% (in hundredths of a percent)';
       if (typeof l.basisId !== 'string' || !l.basisId) errors[`${at}.basisId`] = 'choose what the percentage is of';
     }
-    const line = { componentId: l.componentId, kind: l.kind, calc: l.calc, amountMinor: l.amountMinor, percentBp: l.percentBp, basisId: l.basisId };
+    if (l.capMinor !== undefined && l.capMinor !== null && (!Number.isSafeInteger(l.capMinor) || l.capMinor < 1 || l.capMinor > MAX_MINOR)) errors[`${at}.capMinor`] = 'a whole amount in minor units, above 0';
+    const line = { componentId: l.componentId, kind: l.kind, calc: l.calc, amountMinor: l.amountMinor, percentBp: l.percentBp, basisId: l.basisId, capMinor: l.capMinor };
     if (typeof l.componentId === 'string') byId.set(l.componentId, line);
     lines.push(line);
   });
@@ -66,7 +73,11 @@ function evaluate(input) {
 
   const out = lines.map((l) => {
     if (l.calc === 'FIXED') return { componentId: l.componentId, kind: l.kind, calc: 'FIXED', amountMinor: l.amountMinor };
-    return { componentId: l.componentId, kind: l.kind, calc: 'PERCENT', percentBp: l.percentBp, basisId: l.basisId, amountMinor: percentOf(byId.get(l.basisId).amountMinor, l.percentBp) };
+    return {
+      componentId: l.componentId, kind: l.kind, calc: 'PERCENT', percentBp: l.percentBp, basisId: l.basisId,
+      ...(Number.isSafeInteger(l.capMinor) ? { capMinor: l.capMinor } : {}),
+      amountMinor: cappedPercent(byId.get(l.basisId).amountMinor, l.percentBp, l.capMinor),
+    };
   });
   const sum = (kind) => out.filter((l) => l.kind === kind).reduce((s, l) => s + l.amountMinor, 0);
   const grossMinor = sum('EARNING');
@@ -76,4 +87,4 @@ function evaluate(input) {
   return { lines: out, grossMinor, deductionsMinor, netMinor: grossMinor - deductionsMinor };
 }
 
-module.exports = { KINDS, CALCS, MAX_MINOR, MAX_BP, MAX_LINES, percentOf, evaluate };
+module.exports = { KINDS, CALCS, MAX_MINOR, MAX_BP, MAX_LINES, percentOf, cappedPercent, evaluate };

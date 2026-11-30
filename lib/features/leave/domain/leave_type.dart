@@ -39,6 +39,10 @@ class LeaveType {
   final AccrualMode accrual;
   final int carryForwardMaxUnits;
   final ExceedPolicy exceedPolicy;
+
+  /// LV-01-OBS-01: someone who joins during the year gets the share of the
+  /// months left (functions/leave_ops.js, LeaveBalanceMath.proRated...).
+  final bool proRateOnJoining;
   final ActivationStatus status;
   final DateTime? updatedAt;
 
@@ -61,6 +65,7 @@ class LeaveType {
     this.accrual = AccrualMode.upfront,
     this.carryForwardMaxUnits = 0,
     this.exceedPolicy = ExceedPolicy.block,
+    this.proRateOnJoining = false,
     this.status = ActivationStatus.active,
     this.updatedAt,
   });
@@ -145,6 +150,7 @@ class LeaveType {
     AccrualMode? accrual,
     int? carryForwardMaxUnits,
     ExceedPolicy? exceedPolicy,
+    bool? proRateOnJoining,
     ActivationStatus? status,
   }) {
     return LeaveType(
@@ -171,6 +177,7 @@ class LeaveType {
       accrual: accrual ?? this.accrual,
       carryForwardMaxUnits: carryForwardMaxUnits ?? this.carryForwardMaxUnits,
       exceedPolicy: exceedPolicy ?? this.exceedPolicy,
+      proRateOnJoining: proRateOnJoining ?? this.proRateOnJoining,
       status: status ?? this.status,
       updatedAt: updatedAt,
     );
@@ -200,6 +207,7 @@ class LeaveType {
       exceedPolicy: ExceedPolicy.fromWireValue(
         d['exceedPolicy'] as String? ?? 'BLOCK',
       ),
+      proRateOnJoining: d['proRateOnJoining'] as bool? ?? false,
       status: ActivationStatus.fromWireValue(
         d[FirestoreFields.status] as String? ?? 'ACTIVE',
       ),
@@ -225,6 +233,7 @@ class LeaveType {
     'accrual': accrual.wireValue,
     'carryForwardMaxUnits': carryForwardMaxUnits,
     'exceedPolicy': exceedPolicy.wireValue,
+    'proRateOnJoining': proRateOnJoining,
     FirestoreFields.status: status.wireValue,
   };
 

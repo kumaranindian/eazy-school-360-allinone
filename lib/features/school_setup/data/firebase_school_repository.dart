@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import '../../../core/regional/country.dart';
 import '../../../core/regional/regional_settings.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -9,7 +10,9 @@ import 'package:firebase_storage/firebase_storage.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/errors/app_failure.dart';
+import '../../../core/config/functions_region.dart';
 import '../../../core/errors/error_mapper.dart';
+import '../../../core/errors/setup_callable.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/permissions/user_role.dart';
 import '../../users/domain/user_profile.dart';
@@ -19,6 +22,7 @@ import '../domain/school.dart';
 import '../domain/school_repository.dart';
 import '../domain/school_status.dart';
 import '../domain/branch_status.dart';
+import '../domain/branch_status_rules.dart';
 
 /// Self-signup writes the school, the caller's SCHOOL_ADMIN profile, and
 /// the default branch in ONE atomic [WriteBatch] — all three exist or none
@@ -33,8 +37,17 @@ import '../domain/branch_status.dart';
 class FirebaseSchoolRepository implements SchoolRepository {
   final FirebaseFirestore _firestore;
   final FirebaseStorage _storage;
+  final FirebaseFunctions? _functionsOverride;
 
-  FirebaseSchoolRepository(this._firestore, this._storage);
+  FirebaseSchoolRepository(
+    this._firestore,
+    this._storage, [
+    FirebaseFunctions? functions,
+  ]) : _functionsOverride = functions;
+
+  /// Profile and branch writes are callables (functions/school_setup.js):
+  /// the phone, PIN, website and last-active-branch checks run on the server.
+  FirebaseFunctions get _functions => _functionsOverride ?? appFunctions();
 
   DocumentReference<Map<String, dynamic>> _schoolDoc(String schoolId) =>
       _firestore.collection(FirestoreFields.schoolsCollection).doc(schoolId);
@@ -75,9 +88,10 @@ class FirebaseSchoolRepository implements SchoolRepository {
     required String updatedBy,
   }) async {
     try {
-      await _schoolDoc(
-        school.schoolId,
-      ).update(school.toFirestoreProfileUpdate(updatedBy: updatedBy));
+      await callSetup(_functions, 'saveSchoolProfile', {
+        'schoolId': school.schoolId,
+        'profile': school.toProfileCallable(),
+      });
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }
@@ -94,6 +108,24 @@ class FirebaseSchoolRepository implements SchoolRepository {
       ).update(school.toFirestoreRegionalUpdate(updatedBy: updatedBy));
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
+    }
+  }
+
+  /// Logos are at most 2 MB (storage.rules); the timeout keeps a print
+  /// waiting a few seconds at most.
+  static const _logoMaxBytes = 2 * 1024 * 1024;
+  static const _logoReadTimeout = Duration(seconds: 8);
+
+  @override
+  Future<Uint8List?> schoolLogoBytes(String logoUrl) async {
+    try {
+      return await _storage
+          .refFromURL(logoUrl)
+          .getData(_logoMaxBytes)
+          .timeout(_logoReadTimeout);
+    } catch (error) {
+      AppLogger.debug('School logo not loaded: $error', tag: 'Storage');
+      return null;
     }
   }
 
@@ -205,9 +237,11 @@ class FirebaseSchoolRepository implements SchoolRepository {
     required String createdBy,
   }) async {
     try {
-      final ref = _branchesCollection(branch.schoolId).doc();
-      await ref.set(branch.toFirestoreCreate(createdBy: createdBy));
-      return ref.id;
+      final out = await callSetup(_functions, 'saveBranch', {
+        'schoolId': branch.schoolId,
+        'branch': branch.toCallable(),
+      });
+      return out['branchId'] as String;
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }
@@ -216,10 +250,50 @@ class FirebaseSchoolRepository implements SchoolRepository {
   @override
   Future<void> updateBranch(Branch branch, {required String updatedBy}) async {
     try {
-      await _branchDoc(
-        branch.schoolId,
-        branch.branchId,
-      ).update(branch.toFirestoreUpdate(updatedBy: updatedBy));
+      await callSetup(_functions, 'saveBranch', {
+        'schoolId': branch.schoolId,
+        'branchId': branch.branchId,
+        'branch': branch.toCallable(),
+      });
+    } catch (error, stackTrace) {
+      throw mapExceptionToFailure(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<BranchImpact> branchDeactivationImpact(
+    String schoolId,
+    String branchId,
+  ) async {
+    try {
+      final out = await callSetup(_functions, 'setBranchStatus', {
+        'schoolId': schoolId,
+        'branchId': branchId,
+        'active': false,
+        'dryRun': true,
+      });
+      return BranchImpact.fromMap(
+        (out['impact'] as Map?)?.cast<String, dynamic>(),
+      );
+    } catch (error, stackTrace) {
+      throw mapExceptionToFailure(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<void> setBranchStatus(
+    String schoolId,
+    String branchId, {
+    required bool active,
+    required String reason,
+  }) async {
+    try {
+      await callSetup(_functions, 'setBranchStatus', {
+        'schoolId': schoolId,
+        'branchId': branchId,
+        'active': active,
+        'reason': reason.trim(),
+      });
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }

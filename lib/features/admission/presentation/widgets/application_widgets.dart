@@ -63,7 +63,9 @@ String describeApplicationEvent(
           ? 'Application rejected (enquiry closed)'
           : 'Application withdrawn (enquiry closed)',
     'DOCUMENT_UPLOADED' => '$doc uploaded',
-    'DOCUMENT_VERIFIED' => '$doc verified',
+    'DOCUMENT_VERIFIED' => '$doc verified (uploaded file)',
+    'DOCUMENT_VERIFIED_IN_PERSON' =>
+      '$doc verified in person (original seen)${e.comment == null ? '' : ': ${e.comment}'}',
     'DOCUMENT_REJECTED' => '$doc rejected',
     'DOCUMENT_REMOVED' => '$doc removed',
     _ => e.event,

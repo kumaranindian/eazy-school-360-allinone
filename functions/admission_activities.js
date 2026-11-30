@@ -199,7 +199,7 @@ async function scheduleCore(ctx, uid, token, data, visit) {
   if (c.error) return c;
   const input = visit ? { ...(data.visit || {}), type: VISIT } : data.activity;
   const parsed = validateSchedule(input, { today: c.today, allowVisit: visit });
-  if (parsed.errors) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(parsed.errors) };
+  if (parsed.errors) return a.invalidFields(parsed.errors);
   const requestId = data.requestId;
   if (requestId !== undefined && !(a.isStr(requestId) && REQUEST_ID.test(requestId))) return { error: 'INVALID_ARGUMENT', reason: 'requestId: 8-64 letters, digits, - or _' };
   const id = requestId ? `${c.enquiryId}__${requestId}` : col(c.db, c.schoolId, c.branchId).doc().id;
@@ -285,7 +285,7 @@ function rescheduleActivity(ctx, uid, token, data) {
     event: 'RESCHEDULED',
     prepare: async (c) => {
       const p = validateSchedule({ type: TYPES[0], scheduledDate: data.scheduledDate, scheduledTime: data.scheduledTime }, { today: c.today });
-      if (p.errors) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(p.errors) };
+      if (p.errors) return a.invalidFields(p.errors);
       const reason = a.trim(data.reason);
       if (reason.length > 200) return { error: 'INVALID_ARGUMENT', reason: 'reason: up to 200 characters' };
       return {
@@ -348,7 +348,7 @@ function completeActivity(ctx, uid, token, data) {
     event: 'COMPLETED',
     prepare: async (c) => {
       const done = validateCompletion(data.completion);
-      if (done.errors) return { error: 'INVALID_ARGUMENT', reason: a.reasonOf(done.errors) };
+      if (done.errors) return a.invalidFields(done.errors);
       let next = null;
       if (data.next) {
         const n = validateSchedule(data.next, { today: c.today });

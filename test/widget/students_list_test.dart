@@ -147,7 +147,7 @@ void main() {
       expect(repo.countCalls, contains(null));
       expect(find.bySemanticsLabel('All: 3'), findsOneWidget);
       expect(find.bySemanticsLabel('Active: 1'), findsOneWidget);
-      expect(find.bySemanticsLabel('Graduated: 1'), findsOneWidget);
+      expect(find.bySemanticsLabel('Passed out: 1'), findsOneWidget);
       expect(find.text('Filters · 1'), findsOneWidget);
       expect(find.text('By admission #'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -168,9 +168,9 @@ void main() {
   testWidgets('a stat chip filters the roster by that status', (tester) async {
     final repo = await _pump(tester);
     // The chip row scrolls sideways on a phone; bring the chip into view.
-    await tester.ensureVisible(find.bySemanticsLabel('Graduated: 1'));
+    await tester.ensureVisible(find.bySemanticsLabel('Passed out: 1'));
     await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('Graduated: 1'));
+    await tester.tap(find.bySemanticsLabel('Passed out: 1'));
     await tester.pumpAndSettle();
     expect(repo.fetchStatuses.last, StudentStatus.graduated);
     expect(find.text('Ravi Menon'), findsOneWidget);

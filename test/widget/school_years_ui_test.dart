@@ -187,6 +187,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Archive').first);
       await tester.pumpAndSettle();
+      // SET-01-OBS-05: archiving explains the effect and asks first.
+      expect(find.textContaining('becomes read-only'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('confirm-archive-year')));
+      await tester.pumpAndSettle();
       expect(w.years.archiveCalls, [
         (yearId: 'old', archived: false),
         (yearId: 'y26', archived: true),

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/firestore_fields.dart';
 import 'academic_year.dart';
+import '../../../core/utils/date_formatting.dart';
 import 'academic_year_status.dart';
 
 enum SchoolYearStatus {
@@ -97,27 +98,87 @@ class OpenYearResult {
   const OpenYearResult(this.branchId, this.outcome, [this.message]);
 }
 
-/// Pure checks shared by the form and the repository.
+typedef YearSpan = ({String name, DateTime start, DateTime end});
+
+/// Pure checks shared by the form and the repository, mirrored by
+/// `createSchoolYear` / `updateAcademicYear` in functions/school_setup.js
+/// (SET-01-DEF-04), which decide.
 abstract final class SchoolYearRules {
-  /// A user-facing problem with a new year definition, or null.
+  static const int maxMonths = 13;
+
+  /// A problem with a year's own dates (end after start, at most
+  /// [maxMonths] months long), or null.
+  static String? rangeProblem(DateTime? start, DateTime? end) {
+    if (start == null || end == null) {
+      return 'Choose both a start and an end date.';
+    }
+    final s = AcademicDates.civil(start);
+    final e = AcademicDates.civil(end);
+    if (!e.isAfter(s)) return 'End date must be after the start date.';
+    if (!e.isBefore(addMonths(s, maxMonths))) {
+      return 'An academic year can be at most $maxMonths months long.';
+    }
+    return null;
+  }
+
+  /// The same calendar day [months] later (clamped to that month's end).
+  static DateTime addMonths(DateTime date, int months) {
+    final first = DateTime.utc(date.year, date.month + months);
+    final lastDay = DateTime.utc(first.year, first.month + 1, 0).day;
+    return DateTime.utc(
+      first.year,
+      first.month,
+      date.day > lastDay ? lastDay : date.day,
+    );
+  }
+
+  /// The first of [others] whose dates overlap [start]..[end] (inclusive).
+  static YearSpan? overlapping(
+    DateTime start,
+    DateTime end,
+    Iterable<YearSpan> others,
+  ) {
+    final s = AcademicDates.civil(start);
+    final e = AcademicDates.civil(end);
+    for (final o in others) {
+      if (!AcademicDates.civil(o.start).isAfter(e) &&
+          !s.isAfter(AcademicDates.civil(o.end))) {
+        return o;
+      }
+    }
+    return null;
+  }
+
+  /// "These dates overlap 2026-27 (01/06/2026 – 31/05/2027)." in the
+  /// school's date format.
+  static String overlapMessage(YearSpan o) =>
+      'These dates overlap ${o.name} '
+      '(${formatDisplayDate(o.start)} – ${formatDisplayDate(o.end)}).';
+
+  /// A user-facing problem with a new year definition, or null. [existing]
+  /// are the school's years; an archived one never blocks an overlap.
   static String? validate({
     required String name,
     required DateTime? start,
     required DateTime? end,
     required Iterable<String> existingNames,
+    Iterable<SchoolAcademicYear> existing = const [],
   }) {
     final n = name.trim();
     if (n.isEmpty) return 'Enter a name, e.g. 2026-2027.';
     if (n.length > 100) return 'The name is too long (100 characters at most).';
-    if (start == null || end == null) {
-      return 'Choose both a start and an end date.';
-    }
-    if (!end.isAfter(start)) return 'End date must be after the start date.';
+    final range = rangeProblem(start, end);
+    if (range != null) return range;
     final lower = n.toLowerCase();
     if (existingNames.any((e) => e.trim().toLowerCase() == lower)) {
       return 'A school year named "$n" already exists.';
     }
-    return null;
+    final clash = overlapping(start!, end!, [
+      for (final y in existing)
+        if (y.status != SchoolYearStatus.archived)
+          (name: y.name, start: y.startDate, end: y.endDate),
+    ]);
+    return clash == null ? null : overlapMessage(clash);
   }
 
   /// The registry years a branch can still open: active, and not yet opened

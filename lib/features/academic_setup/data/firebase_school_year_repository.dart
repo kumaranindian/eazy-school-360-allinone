@@ -1,14 +1,23 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
+import '../../../core/config/functions_region.dart';
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/errors/error_mapper.dart';
+import '../../../core/errors/setup_callable.dart';
+import '../domain/academic_year.dart';
 import '../domain/school_academic_year.dart';
 import '../domain/school_year_repository.dart';
 
 class FirebaseSchoolYearRepository implements SchoolYearRepository {
   final FirebaseFirestore _firestore;
-  FirebaseSchoolYearRepository(this._firestore);
+  final FirebaseFunctions? _functionsOverride;
+  FirebaseSchoolYearRepository(this._firestore, [FirebaseFunctions? functions])
+    : _functionsOverride = functions;
+
+  /// Creating and archiving are callables (SET-01-DEF-04 / OBS-05).
+  FirebaseFunctions get _functions => _functionsOverride ?? appFunctions();
 
   CollectionReference<Map<String, dynamic>> _registry(String schoolId) =>
       _firestore
@@ -59,11 +68,20 @@ class FirebaseSchoolYearRepository implements SchoolYearRepository {
           for (final d in existing.docs)
             d.data()[FirestoreFields.name] as String? ?? '',
         ],
+        existing: [
+          for (final d in existing.docs)
+            SchoolAcademicYear.fromFirestore(year.schoolId, d.id, d.data()),
+        ],
       );
       if (problem != null) throw ValidationFailure(problem);
-      final ref = _registry(year.schoolId).doc();
-      await ref.set(year.toFirestoreCreate(createdBy: createdBy));
-      return ref.id;
+      // The server decides (overlap, length, unique name) in a transaction.
+      final out = await callSetup(_functions, 'createSchoolYear', {
+        'schoolId': year.schoolId,
+        'name': year.name.trim(),
+        'startDateKey': AcademicDates.key(year.startDate),
+        'endDateKey': AcademicDates.key(year.endDate),
+      });
+      return out['schoolYearId'] as String;
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }
@@ -77,12 +95,10 @@ class FirebaseSchoolYearRepository implements SchoolYearRepository {
     required String updatedBy,
   }) async {
     try {
-      await _registry(schoolId).doc(schoolYearId).update({
-        FirestoreFields.status:
-            (archived ? SchoolYearStatus.archived : SchoolYearStatus.active)
-                .wireValue,
-        FirestoreFields.updatedAt: FieldValue.serverTimestamp(),
-        FirestoreFields.updatedBy: updatedBy,
+      await callSetup(_functions, 'setSchoolYearArchived', {
+        'schoolId': schoolId,
+        'schoolYearId': schoolYearId,
+        'archived': archived,
       });
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);

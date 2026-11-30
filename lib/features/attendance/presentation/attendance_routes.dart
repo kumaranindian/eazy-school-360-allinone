@@ -10,7 +10,8 @@ import 'pages/student_attendance_page.dart';
 List<RouteBase> attendanceRoutes() => [
   GoRoute(
     path: '/attendance',
-    builder: (context, state) => const AttendanceHubPage(),
+    builder: (context, state) =>
+        AttendanceHubPage(initialDateKey: state.uri.queryParameters['date']),
     routes: [
       GoRoute(
         path: 'students',

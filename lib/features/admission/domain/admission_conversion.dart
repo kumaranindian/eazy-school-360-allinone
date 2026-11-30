@@ -43,6 +43,9 @@ class ConversionInput {
   final String? gender;
   final bool acceptOutstandingFees;
 
+  /// STU-01-DEF-03: why a child outside the class age range is placed.
+  final String? ageOverrideReason;
+
   const ConversionInput({
     required this.academicYearId,
     required this.classId,
@@ -51,7 +54,19 @@ class ConversionInput {
     this.dateOfBirth,
     this.gender,
     this.acceptOutstandingFees = false,
+    this.ageOverrideReason,
   });
+
+  ConversionInput withAgeOverride(String reason) => ConversionInput(
+    academicYearId: academicYearId,
+    classId: classId,
+    sectionId: sectionId,
+    rollNumber: rollNumber,
+    dateOfBirth: dateOfBirth,
+    gender: gender,
+    acceptOutstandingFees: acceptOutstandingFees,
+    ageOverrideReason: reason,
+  );
 
   Map<String, dynamic> toWire() => {
     'academicYearId': academicYearId,
@@ -61,6 +76,7 @@ class ConversionInput {
     'dateOfBirth': ?dateOfBirth,
     'gender': ?gender,
     'acceptOutstandingFees': acceptOutstandingFees,
+    'ageOverrideReason': ?ageOverrideReason,
   };
 }
 

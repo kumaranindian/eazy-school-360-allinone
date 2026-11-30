@@ -16,6 +16,7 @@ const devices = require('./devices');
 const notifyEvents = require('./notify_events');
 const feeReminders = require('./fee_reminders');
 const branding = require('./branding');
+const schoolSetup = require('./school_setup');
 const admission = require('./admission');
 const admissionActivities = require('./admission_activities');
 const admissionApplications = require('./admission_applications');
@@ -174,6 +175,60 @@ jobs.feeDueReminders = async () => {
   }
 };
 
+// FEE-01-OBS-01: late fees (fees_ops.js) on overdue invoices, once a day, each
+// school on its own calendar day. Idempotent (a late-fee line only grows).
+jobs.applyLateFees = async () => {
+  try {
+    const r = await require('./fees_ops').applyLateFees({
+      db,
+      now: FieldValue.serverTimestamp(),
+      todayKeyFor: async (schoolId) => {
+        const s = (await db.collection('schools').doc(schoolId).get()).data() || {};
+        return require('./fee_reminders').civilToday(new Date(), s.timezone || 'Asia/Kolkata');
+      },
+    });
+    logger.info('late fees', r);
+  } catch (e) {
+    logger.error('late fees failed', { category: errorCategory(e) });
+    throw e;
+  }
+};
+
+// Fee operations with server rules (fees_ops.js, FEE-01): concession on an
+// existing fee, cancel / re-activate a fee, cheque cleared / bounced.
+const feesOps = require('./fees_ops');
+const feesCall = (name) =>
+  onCall(callOptions(), async (request) => {
+    const a = signedIn(request);
+    const out = await feesOps[name](adminCtx(), a.uid, a.token, request.data);
+    if (out.error) fail(out);
+    logger.info(name, { by: a.uid, school: request.data && request.data.schoolId });
+    return out.result;
+  });
+exports.setFeeConcession = feesCall('setFeeConcession');
+exports.setFeeAssignmentStatus = feesCall('setFeeAssignmentStatus');
+exports.setChequeStatus = feesCall('setChequeStatus');
+
+// LV-01-OBS-01: leave balances from policy (leave_ops.js); by an admin for one
+// branch and year, and daily for every active year (new joiners, a new year).
+const leaveOps = require('./leave_ops');
+exports.initialiseLeaveBalances = onCall(callOptions(), async (request) => {
+  const a = signedIn(request);
+  const out = await leaveOps.initialiseLeaveBalances(adminCtx(), a.uid, a.token, request.data);
+  if (out.error) fail(out);
+  logger.info('initialiseLeaveBalances', { by: a.uid, school: request.data && request.data.schoolId, created: out.result.created });
+  return out.result;
+});
+jobs.initialiseLeaveBalances = async () => {
+  try {
+    const r = await leaveOps.initialiseAllLeaveBalances({ db, now: FieldValue.serverTimestamp() });
+    logger.info('leave balances initialised', r);
+  } catch (e) {
+    logger.error('leave balance init failed', { category: errorCategory(e) });
+    throw e;
+  }
+};
+
 // Creates sign-in accounts for existing staff / parent records and links them.
 // Callable by school/branch admins only (checked server-side).
 exports.provisionLogins = onCall(callOptions(), async (request) => {
@@ -215,17 +270,53 @@ exports.createSchoolAdmin = onCall(callOptions(), async (request) => {
   return out;
 });
 
+/**
+ * Checks a password by signing in with it through the Identity Toolkit REST
+ * API (WEB_API_KEY in functions/.env, the app's web API key). True / false,
+ * 'RATE_LIMITED', or null when it cannot be checked (no key configured).
+ */
+async function verifyPasswordWithAuth(email, password) {
+  const key = process.env.WEB_API_KEY;
+  if (!key) {
+    logger.warn('changeInitialPassword: WEB_API_KEY not set; the temporary password is not verified');
+    return null;
+  }
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(key)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, returnSecureToken: false }),
+  });
+  if (r.ok) return true;
+  const body = await r.json().catch(() => ({}));
+  const msg = String((body.error && body.error.message) || '');
+  if (msg.startsWith('TOO_MANY_ATTEMPTS')) return 'RATE_LIMITED';
+  if (/INVALID_PASSWORD|INVALID_LOGIN_CREDENTIALS|EMAIL_NOT_FOUND/.test(msg)) return false;
+  logger.warn('changeInitialPassword: password check failed', { status: r.status, msg });
+  return null;
+}
+
 // First sign-in after an admin-set / derived password: the person replaces it.
 // Allowed only while their profile is flagged; nothing about the password is logged.
 exports.changeInitialPassword = onCall(callOptions(), async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
   const out = await changeInitialPassword(
-    { db, auth: getAuth(), now: FieldValue.serverTimestamp() },
+    { db, auth: getAuth(), now: FieldValue.serverTimestamp(), verifyPassword: verifyPasswordWithAuth },
     request.auth.uid,
     request.data,
   );
-  if (out.error === 'NOT_REQUIRED') throw new HttpsError('failed-precondition', 'NOT_REQUIRED');
-  if (out.error) throw new HttpsError('invalid-argument', 'Invalid request.');
+  const PASSWORD_ERRORS = {
+    NOT_REQUIRED: ['failed-precondition', 'Your password does not need to be changed.'],
+    SAME_AS_TEMPORARY: ['invalid-argument', 'Choose a password different from the temporary one.'],
+    WRONG_CURRENT: ['invalid-argument', 'The temporary password is not correct.'],
+    CURRENT_REQUIRED: ['invalid-argument', 'Enter the temporary password.'],
+    RATE_LIMITED: ['resource-exhausted', 'Too many attempts, try again later.'],
+    INVALID_ARGUMENT: ['invalid-argument', 'Use at least 8 characters with a letter and a number.'],
+  };
+  if (out.error) {
+    const [code, cause] = PASSWORD_ERRORS[out.error] || ['invalid-argument', 'Invalid request.'];
+    const key = out.error === 'WRONG_CURRENT' || out.error === 'CURRENT_REQUIRED' ? 'currentPassword' : 'newPassword';
+    throw new HttpsError(code, out.error, { reason: out.error, cause, keys: [key] });
+  }
   logger.info('changeInitialPassword', { by: request.auth.uid });
   return { ok: true };
 });
@@ -395,6 +486,15 @@ exports.diagnoseAccess = onCall(callOptions(), async (request) => {
   return out.result;
 });
 
+// STU-02-DEF-02: "Change sign-in email" (Auth, profile, record, reservation, audit).
+exports.changeSignInEmail = onCall(callOptions(), async (request) => {
+  const a = signedIn(request);
+  const out = await require('./sign_in_email').changeSignInEmail(adminCtx(), a.uid, a.token, request.data);
+  if (out.error) fail(out);
+  logger.info('changeSignInEmail', { by: a.uid, kind: request.data && request.data.kind });
+  return out.result;
+});
+
 exports.setLoginAccess = onCall(callOptions(), async (request) => {
   const a = signedIn(request);
   const out = await access.setLoginAccess(adminCtx(), a.uid, a.token, request.data);
@@ -423,6 +523,42 @@ exports.updateSchoolBranding = onCall(callOptions(), async (request) => {
   logger.info('updateSchoolBranding', { by: a.uid, version: out.result.version });
   return out.result;
 });
+
+// School Setup writes with server-side rules (school_setup.js): profile and
+// branch contact checks, the last active branch, overlapping and current
+// years, holidays inside the year, classes with students. The rules deny the
+// matching client writes; details.cause carries the user-facing message.
+const schoolSetupCall = (name) =>
+  onCall(callOptions(), async (request) => {
+    const a = signedIn(request);
+    const out = await schoolSetup[name](adminCtx(), a.uid, a.token, request.data);
+    if (out.error) fail(out);
+    logger.info(name, { by: a.uid, school: request.data && request.data.schoolId });
+    return out.result;
+  });
+exports.saveSchoolProfile = schoolSetupCall('saveSchoolProfile');
+exports.saveBranch = schoolSetupCall('saveBranch');
+exports.setBranchStatus = schoolSetupCall('setBranchStatus');
+exports.createSchoolYear = schoolSetupCall('createSchoolYear');
+exports.setSchoolYearArchived = schoolSetupCall('setSchoolYearArchived');
+exports.updateAcademicYear = schoolSetupCall('updateAcademicYear');
+exports.saveHoliday = schoolSetupCall('saveHoliday');
+exports.setClassStatus = schoolSetupCall('setClassStatus');
+
+// Student status (Left / Withdrawn / Passed out, Re-admit) and in-branch moves
+// (STU-01-DEF-06 / DEF-05; functions/student_lifecycle.js). The rules deny the
+// client writes of a student's status and placement.
+const studentLifecycle = require('./student_lifecycle');
+const studentCall = (name) =>
+  onCall(callOptions(), async (request) => {
+    const a = signedIn(request);
+    const out = await studentLifecycle[name](adminCtx(), a.uid, a.token, request.data);
+    if (out.error) fail(out);
+    logger.info(name, { by: a.uid, school: request.data && request.data.schoolId });
+    return out.result;
+  });
+exports.changeStudentStatus = studentCall('changeStudentStatus');
+exports.transferStudentPlacement = studentCall('transferStudentPlacement');
 
 // Admission enquiries (docs/admission-management/). Every write is a callable:
 // the rules give clients read access only, so numbering, duplicate flagging,
@@ -453,6 +589,8 @@ exports.decideAdmissionApplication = admissionCall('decideAdmissionApplication',
 exports.requestAdmissionDocumentUpload = admissionCall('requestAdmissionDocumentUpload', admissionApplications.requestDocumentUpload, (d, r) => ({ enquiry: d.enquiryId, document: r.id }));
 exports.confirmAdmissionDocumentUpload = admissionCall('confirmAdmissionDocumentUpload', admissionApplications.confirmDocumentUpload, (d) => ({ enquiry: d.enquiryId, document: d.documentId }));
 exports.verifyAdmissionDocument = admissionCall('verifyAdmissionDocument', admissionApplications.verifyDocument, (d) => ({ enquiry: d.enquiryId, document: d.documentId, decision: d.decision }));
+// ADM-01-OBS-02: an original checked at the desk (no file).
+exports.recordAdmissionDocumentInPerson = admissionCall('recordAdmissionDocumentInPerson', admissionApplications.recordDocumentInPerson, (d) => ({ enquiry: d.enquiryId, type: d.documentType }));
 exports.removeAdmissionDocument = admissionCall('removeAdmissionDocument', admissionApplications.removeDocument, (d) => ({ enquiry: d.enquiryId, document: d.documentId }));
 
 // HW-01-OBS-01: every homework / announcement attachment is checked once it

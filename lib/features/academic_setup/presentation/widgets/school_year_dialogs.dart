@@ -22,11 +22,15 @@ class SchoolYearFormDialog extends ConsumerStatefulWidget {
   final String userId;
   final List<String> existingNames;
 
+  /// The school's years, to refuse an overlap before asking the server.
+  final List<SchoolAcademicYear> existing;
+
   const SchoolYearFormDialog({
     super.key,
     required this.schoolId,
     required this.userId,
     required this.existingNames,
+    this.existing = const [],
   });
 
   @override
@@ -41,6 +45,9 @@ class _SchoolYearFormDialogState extends ConsumerState<SchoolYearFormDialog> {
   DateTime? _end;
   bool _saving = false;
 
+  /// Shown under the date buttons (SET-01-DEF-04), cleared on a new pick.
+  String? _dateError;
+
   @override
   void dispose() {
     _name.dispose();
@@ -54,7 +61,12 @@ class _SchoolYearFormDialogState extends ConsumerState<SchoolYearFormDialog> {
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (picked != null) setState(() => start ? _start = picked : _end = picked);
+    if (picked != null) {
+      setState(() {
+        start ? _start = picked : _end = picked;
+        _dateError = null;
+      });
+    }
   }
 
   Future<void> _save() async {
@@ -64,9 +76,10 @@ class _SchoolYearFormDialogState extends ConsumerState<SchoolYearFormDialog> {
       start: _start,
       end: _end,
       existingNames: widget.existingNames,
+      existing: widget.existing,
     );
     if (problem != null) {
-      context.showSnackBar(problem, isError: true);
+      setState(() => _dateError = problem);
       return;
     }
     setState(() => _saving = true);
@@ -86,8 +99,10 @@ class _SchoolYearFormDialogState extends ConsumerState<SchoolYearFormDialog> {
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      context.showSnackBar(userMessageFor(e), isError: true);
+      setState(() {
+        _saving = false;
+        _dateError = userMessageFor(e);
+      });
     }
   }
 
@@ -138,6 +153,15 @@ class _SchoolYearFormDialogState extends ConsumerState<SchoolYearFormDialog> {
               ),
             ],
           ),
+          if (_dateError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                _dateError!,
+                key: const ValueKey('school-year-error'),
+                style: TextStyle(color: context.colors.error),
+              ),
+            ),
           const SizedBox(height: AppSpacing.lg),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
@@ -308,6 +332,9 @@ class OpenSchoolYearDialog extends ConsumerStatefulWidget {
   /// all of them being open here already.
   final bool noSchoolYears;
 
+  /// Every school year is archived (none can be opened anywhere).
+  final bool allArchived;
+
   const OpenSchoolYearDialog({
     super.key,
     required this.schoolId,
@@ -315,6 +342,7 @@ class OpenSchoolYearDialog extends ConsumerStatefulWidget {
     required this.userId,
     required this.openable,
     this.noSchoolYears = false,
+    this.allArchived = false,
   });
 
   @override
@@ -368,20 +396,35 @@ class _OpenSchoolYearDialogState extends ConsumerState<OpenSchoolYearDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(
+                  'No school years yet',
+                  style: context.textStyles.titleSmall,
+                ),
+                const SizedBox(height: AppSpacing.xs),
                 const Text(
-                  'No school years exist yet. A school admin creates them in '
-                  'School years; then they can be opened here.',
+                  'A school admin adds them under Academic years › School '
+                  'years › Add school year; then they can be opened here.',
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 TextButton.icon(
-                  icon: const Icon(Icons.arrow_forward),
-                  label: const Text('Go to School years'),
+                  key: const ValueKey('add-school-year-link'),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add a school year'),
                   onPressed: () {
                     Navigator.of(context).pop(false);
                     context.go(AppRoutes.settingsSchoolYears);
                   },
                 ),
               ],
+            ),
+          )
+        else if (widget.openable.isEmpty && widget.allArchived)
+          const Padding(
+            key: ValueKey('all-school-years-archived'),
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+            child: Text(
+              'Every school year is archived. A school admin can restore one '
+              'or add a new one in School years.',
             ),
           )
         else if (widget.openable.isEmpty)

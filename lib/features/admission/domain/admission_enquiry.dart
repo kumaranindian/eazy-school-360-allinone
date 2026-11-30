@@ -59,6 +59,10 @@ class EnquiryInput {
   final String? nextFollowUpDate; // yyyy-mm-dd
   final String? enquiryDate; // yyyy-mm-dd (create only)
 
+  /// STU-01-DEF-03 / ADM-01-DEF-01: why a child outside the class age range
+  /// goes ahead (asked only after the server says so).
+  final String? ageOverrideReason;
+
   const EnquiryInput({
     required this.firstName,
     required this.lastName,
@@ -78,6 +82,7 @@ class EnquiryInput {
     this.remarks,
     this.nextFollowUpDate,
     this.enquiryDate,
+    this.ageOverrideReason,
   });
 
   Map<String, dynamic> toWire() => {
@@ -103,6 +108,7 @@ class EnquiryInput {
     'remarks': remarks,
     'nextFollowUpDate': nextFollowUpDate,
     'enquiryDate': ?enquiryDate,
+    'ageOverrideReason': ?ageOverrideReason,
   };
 }
 

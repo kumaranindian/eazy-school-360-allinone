@@ -201,6 +201,19 @@ class _StudentsListPageState extends ConsumerState<StudentsListPage>
   Widget build(BuildContext context) {
     final tenantState = ref.watch(tenantContextProvider);
     final layout = screenSizeForWidth(MediaQuery.sizeOf(context).width);
+    // STU-01-DEF-02: watched in this page's own build (not inside a child's
+    // builder), so an invalidation after a save always reaches the chips.
+    final t = tenantState.value;
+    final counts = t?.school == null || t?.branch == null
+        ? null
+        : ref
+              .watch(
+                studentCountsProvider((
+                  schoolId: t!.school!.schoolId,
+                  branchId: t.branch!.branchId,
+                )),
+              )
+              .value;
 
     return AsyncValueWidget(
       value: tenantState,
@@ -214,11 +227,6 @@ class _StudentsListPageState extends ConsumerState<StudentsListPage>
         final schoolId = tenant!.school!.schoolId;
         final branchId = tenant.branch!.branchId;
         final canManage = tenant.can(Permission.manageStudentData);
-        final counts = ref
-            .watch(
-              studentCountsProvider((schoolId: schoolId, branchId: branchId)),
-            )
-            .value;
 
         if (!_loadedOnce || _schoolId != schoolId || _branchId != branchId) {
           WidgetsBinding.instance.addPostFrameCallback(

@@ -76,6 +76,8 @@ const runView = (id, r) => ({
   calculatedAtMs: toMs(r.calculatedAt),
   approvedAtMs: toMs(r.approvedAt),
   approvedByName: r.approvedByName || null,
+  selfApproved: r.selfApproved === true,
+  selfApprovalReason: r.selfApprovalReason || null,
   paidAtMs: toMs(r.paidAt),
   publishedAtMs: toMs(r.publishedAt),
   expenseId: r.expenseId || null,
@@ -94,6 +96,7 @@ const slipSummary = (id, p) => ({
   paidDays: p.paidDays,
   unpaidDays: p.unpaidDays,
   workingDays: p.workingDays,
+  totalDays: p.totalDays || p.workingDays,
   grossMinor: p.grossMinor,
   deductionsMinor: p.deductionsMinor,
   netMinor: p.netMinor,
@@ -215,10 +218,12 @@ async function calculateLocked(ctx, uid, caller, schoolId, branchId, period, act
   const loaded = await preview.loadFacts(db, schoolId, branchId, period);
   if (loaded.error) return loaded;
   const { facts } = loaded;
+  const school = (await db.collection('schools').doc(schoolId).get()).data() || {};
+  facts.todayKey = civilToday(wall(ctx), school.timezone || 'UTC');
   const calcs = await preview.branchCalculations(db, schoolId, branchId, period, settings, facts);
   if (calcs.error) return calcs;
   const { rows } = calcs;
-  const school = (await db.collection('schools').doc(schoolId).get()).data() || {};
+  const schoolDoc = (await db.collection('schools').doc(schoolId).get()).data() || {};
   const currency = school.currency || 'INR';
 
   const existing = new Map((await slips(runRef).limit(1500).get()).docs.map((d) => [d.id, d.data()]));
@@ -235,7 +240,7 @@ async function calculateLocked(ctx, uid, caller, schoolId, branchId, period, act
       schoolId, branchId, period, staffId: r.staff.id,
       staffName: preview.staffName(r.staff.data), employeeCode: r.staff.data.employeeCode || '',
       structureId: r.inf.id, structureSeq: r.inf.data.seq, currency,
-      lines: c.lines, days: c.days, workingDays: c.workingDays, paidDays: c.paidDays, unpaidDays: c.unpaidDays, warnings: c.warnings,
+      lines: c.lines, days: c.days, workingDays: c.workingDays, totalDays: c.totalDays, basis: c.basis, paidDays: c.paidDays, unpaidDays: c.unpaidDays, warnings: c.warnings,
       baseGrossMinor: c.grossMinor, baseDeductionsMinor: c.deductionsMinor, unrecoveredDeductionMinor: c.unrecoveredDeductionMinor,
       adjustments,
     };
@@ -277,7 +282,7 @@ async function calculateLocked(ctx, uid, caller, schoolId, branchId, period, act
     tx.set(historyCol(runRef).doc(seqId(seq)), historyEntry(uid, caller, seq, action, cur.status, 'CALCULATED', null, ctx));
     tx.update(runRef, {
       status: 'CALCULATED', version: cur.version + 1, historyCount: seq,
-      currency, workingDays: facts.workingDates.length, unmarkedDays: settings.unmarkedDays,
+      currency, workingDays: facts.workingDates.length, totalDays: preview.totalDaysOf(facts), unmarkedDays: settings.unmarkedDays,
       payslipCount: eligible.length, skippedCount: skipped.length, skippedStaffIds: skipped.slice(0, 100),
       warningCount: totals.warnings, adjustmentCount: totals.adjustments,
       grossMinor: totals.gross, deductionsMinor: totals.ded, netMinor: totals.net, unrecoveredDeductionMinor: totals.unrecovered,
@@ -452,6 +457,7 @@ async function transition(ctx, uid, token, data, action) {
 
   // approval: what the caller is signing off must be what is stored, and nobody signs off their own work
   let seen = null;
+  let selfApproved = false;
   if (action === 'approve') {
     const run = (await runRef.get()).data();
     if (!run) return { error: 'NOT_FOUND', reason: 'that run does not exist' };
@@ -460,7 +466,15 @@ async function transition(ctx, uid, token, data, action) {
     if (run.status !== 'CALCULATED') return { error: 'FAILED_PRECONDITION', reason: `cannot approve a run that is ${String(run.status).toLowerCase()}` };
     if (data.baseVersion !== undefined && data.baseVersion !== run.version) return { error: 'ABORTED', reason: 'changed by someone else; reload' };
     const settings = await loadPayrollSettings(db, schoolId);
-    if (settings.allowSelfApproval !== true && (await preparedBy(db, runRef, uid))) return { error: 'PERMISSION_DENIED', reason: 'you prepared this run; another school administrator must approve it' };
+    const mine = await preparedBy(db, runRef, uid);
+    if (settings.allowSelfApproval !== true && mine) return { error: 'PERMISSION_DENIED', reason: 'you prepared this run; another school administrator must approve it' };
+    // FEE-05-OBS-04: a single-admin school may approve its own run, but only
+    // after ticking the review and saying why; the run is flagged for audit.
+    if (mine) {
+      if (data.selfReviewed !== true) return { error: 'FAILED_PRECONDITION', reason: 'you prepared this run; tick that you have reviewed it (selfReviewed)' };
+      if (reason.length < 10) return { error: 'INVALID_ARGUMENT', reason: 'reason: say why you are approving your own run (at least 10 characters)' };
+      selfApproved = true;
+    }
     if (!run.payslipCount) return { error: 'FAILED_PRECONDITION', reason: 'there are no payslips in this run' };
     if ((run.warningCount > 0 || run.skippedCount > 0) && data.acknowledgeWarnings !== true) return { error: 'FAILED_PRECONDITION', reason: 'the run has things to check; review them and confirm (acknowledgeWarnings)' };
     const all = (await slips(runRef).limit(1500).get()).docs.map((d) => d.data());
@@ -496,9 +510,9 @@ async function transition(ctx, uid, token, data, action) {
       posting = { year, seqRef, existing, next: (sequence && Number.isInteger(sequence.next) ? sequence.next : 0) + 1 };
     }
     const seq = (Number.isInteger(cur.historyCount) ? cur.historyCount : 0) + 1;
-    tx.set(historyCol(runRef).doc(seqId(seq)), historyEntry(uid, caller, seq, action, cur.status, spec.to, reason, ctx));
+    tx.set(historyCol(runRef).doc(seqId(seq)), { ...historyEntry(uid, caller, seq, action, cur.status, spec.to, reason, ctx), ...(selfApproved ? { selfApproved: true } : {}) });
     const patch = { status: spec.to, version: cur.version + 1, historyCount: seq, updatedAt: now, updatedBy: uid };
-    if (action === 'approve') Object.assign(patch, { approvedAt: now, approvedBy: uid, approvedByName: actorOf(caller).name });
+    if (action === 'approve') Object.assign(patch, { approvedAt: now, approvedBy: uid, approvedByName: actorOf(caller).name, selfApproved, selfApprovalReason: selfApproved ? reason : null });
     // paying publishes the payslips: from now on each staff member can read their own
     if (action === 'pay') Object.assign(patch, { ...payment, paidAt: now, paidBy: uid, publishedAt: now });
     if (action === 'cancel') Object.assign(patch, { cancelledAt: now, cancelledBy: uid, cancelReason: reason });
@@ -577,6 +591,8 @@ async function getPayrollRun(ctx, uid, token, data) {
       run: runView(data.period, run), payslips: rows, skippedStaffIds: Array.isArray(run.skippedStaffIds) ? run.skippedStaffIds : [],
       canApprove: CAPS.approve.includes(caller.role), canPrepare: CAPS.prepare.includes(caller.role), canPay: CAPS.pay.includes(caller.role),
       allowSelfApproval: settings.allowSelfApproval === true,
+      // FEE-05-DEF-03: so the app can disable Approve with a note
+      preparedByMe: await preparedBy(db, runRef, uid),
     },
   };
 }

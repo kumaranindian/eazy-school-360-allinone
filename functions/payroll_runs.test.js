@@ -61,7 +61,8 @@ test('create: one run per branch and month, calculated at once, with history', a
   const rn = await run(db);
   assert.deepEqual([rn.status, rn.grossMinor, rn.netMinor, rn.payslipCount, rn.currency, rn.workingDays, rn.createdBy], ['CALCULATED', 6300000, 6300000, 2, 'INR', 21, 'fin']);
   const p = await slip(db, 'st1');
-  assert.deepEqual([p.staffName, p.netMinor, p.paidDays, p.structureSeq, p.baseGrossMinor], ['Asha Rao', 2100000, 21, 1, 2100000]);
+  assert.deepEqual([p.staffName, p.netMinor, p.paidDays, p.structureSeq, p.baseGrossMinor], ['Asha Rao', 2100000, 30, 1, 2100000]);
+  assert.deepEqual([p.basis, p.totalDays, p.workingDays, p.days.weeklyOff, rn.totalDays], ['CALENDAR', 30, 21, 9, 30], 'paid weekly offs: November counts 30 days');
   assert.deepEqual(history(db).map((h) => [h.seq, h.action, h.from, h.to, h.actorId]), [[1, 'create', null, 'DRAFT', 'fin'], [2, 'create', 'DRAFT', 'CALCULATED', 'fin']]);
   assert.equal((await create(ctx)).error, 'ALREADY_EXISTS');
   assert.equal((await create(ctx, 'owner')).error, 'ALREADY_EXISTS', 'even for another preparer');
@@ -182,12 +183,12 @@ test('recalculate keeps the adjustments, picks up new facts and drops people who
   const out = await r.calculatePayrollRun(ctx, 'owner', T, base());
   assert.deepEqual([out.result.payslipCount, out.result.skippedCount, out.result.removedPayslips, out.result.droppedAdjustments], [1, 1, 1, 0]);
   const p = await slip(db, 'st1');
-  assert.equal(p.baseGrossMinor, 2000000, '2,100,000 x 20/21');
+  assert.equal(p.baseGrossMinor, 2030000, '2,100,000 x 29/30 (calendar days, weekly offs paid)');
   assert.equal(p.adjustments.length, 1, 'the bonus was kept');
-  assert.equal(p.netMinor, 2500000);
+  assert.equal(p.netMinor, 2530000);
   assert.equal(await slip(db, 'st2'), undefined);
   const rn = await run(db);
-  assert.deepEqual([rn.netMinor, rn.payslipCount, rn.version], [2500000, 1, 6], 'create 1, lock 2, calculated 3, adjust 4, lock 5, calculated 6');
+  assert.deepEqual([rn.netMinor, rn.payslipCount, rn.version], [2530000, 1, 6], 'create 1, lock 2, calculated 3, adjust 4, lock 5, calculated 6');
   assert.equal((await r.calculatePayrollRun(ctx, 'owner', T, base({ baseVersion: 1 }))).error, 'ABORTED');
 });
 
@@ -229,7 +230,22 @@ test('approve: the school can allow one administrator to prepare and approve', a
   await create(ctx, 'owner');
   assert.equal((await r.approvePayrollRun(ctx, 'owner', T, base())).error, 'PERMISSION_DENIED');
   await pp.savePayrollSettings(ctx, 'owner', T, { schoolId: 'sA', settings: { unmarkedDays: 'PAID', allowSelfApproval: true } });
-  assert.equal((await r.approvePayrollRun(ctx, 'owner', T, base())).result.status, 'APPROVED');
+  // FEE-05-OBS-04: the review tick and a reason are required, and the run is flagged
+  assert.equal((await r.approvePayrollRun(ctx, 'owner', T, base())).error, 'FAILED_PRECONDITION');
+  assert.equal((await r.approvePayrollRun(ctx, 'owner', T, base({ selfReviewed: true, reason: 'short' }))).error, 'INVALID_ARGUMENT');
+  const out = await r.approvePayrollRun(ctx, 'owner', T, base({ selfReviewed: true, reason: 'Only administrator in this school' }));
+  assert.equal(out.result.status, 'APPROVED');
+  const run = (await r.getPayrollRun(ctx, 'owner', T, base())).result;
+  assert.equal(run.run.selfApproved, true);
+  assert.equal(run.run.selfApprovalReason, 'Only administrator in this school');
+  assert.equal(run.preparedByMe, true);
+});
+
+test('FEE-05-DEF-03: the run tells the preparer it was prepared by them', async () => {
+  const { ctx } = env();
+  await create(ctx, 'owner');
+  assert.equal((await r.getPayrollRun(ctx, 'owner', T, base())).result.preparedByMe, true);
+  assert.equal((await r.getPayrollRun(ctx, 'owner2', T, base())).result.preparedByMe, false);
 });
 
 test('approve: someone who only adjusted also counts as having prepared it', async () => {
@@ -384,8 +400,10 @@ test('P5: a refused or failed payment posts nothing', async () => {
 });
 
 test('P5: a month whose net pay is zero posts no expense', async () => {
-  const absent = Object.fromEntries(NOV.flatMap((d) => ['st1', 'st2'].map((s) => [`${B}/staffAttendance/${d}_${s}`, { staffId: s, dateKey: d, status: 'ABSENT' }])));
-  const { ctx, db } = env(absent);
+  // weekly offs and holidays are paid even in a month of absence (no sandwich rule), so a zero month needs a
+  // zero structure
+  const zero = Object.fromEntries([structure('st1', 1, 0), structure('st2', 1, 0)]);
+  const { ctx, db } = env(zero);
   const out = await payIt(ctx);
   assert.equal(out.result.status, 'PAID');
   assert.equal(out.result.expenseNumber, null);

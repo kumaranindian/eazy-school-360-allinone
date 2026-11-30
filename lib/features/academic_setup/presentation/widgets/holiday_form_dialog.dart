@@ -3,14 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/activation_status.dart';
+import '../../../../core/errors/app_failure.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/utils/date_formatting.dart';
 import '../../../../core/validators/validators.dart';
+import '../../domain/academic_year.dart';
 import '../../domain/holiday.dart';
 import '../../domain/holiday_rules.dart';
 import '../../domain/holiday_type.dart';
+import '../../domain/working_days.dart';
+import '../providers/academic_structure_providers.dart';
 import '../providers/calendar_providers.dart';
 import '../../../../shared/forms/app_form.dart';
 import '../../../../shared/dates/school_date_picker.dart';
@@ -54,16 +58,54 @@ class _HolidayFormDialogState extends ConsumerState<HolidayFormDialog> {
 
   bool get _isEditing => widget.existing != null;
 
+  /// Shown under the date fields (SET-01-DEF-06), cleared on a new pick.
+  String? _dateError;
+
+  /// The academic year the holiday belongs to (its dates bound the picker).
+  AcademicYear? get _year {
+    final years = ref
+        .read(
+          academicYearsProvider((
+            schoolId: widget.schoolId,
+            branchId: widget.branchId,
+          )),
+        )
+        .value;
+    return years
+        ?.where((y) => y.academicYearId == widget.academicYearId)
+        .firstOrNull;
+  }
+
+  DateTime _clamp(DateTime d, DateTime first, DateTime last) =>
+      d.isBefore(first) ? first : (d.isAfter(last) ? last : d);
+
   Future<void> _pickDate({required bool end}) async {
+    final year = _year;
+    final first = year == null
+        ? DateTime(2000)
+        : DateTime(
+            year.startDate.year,
+            year.startDate.month,
+            year.startDate.day,
+          );
+    final last = year == null
+        ? DateTime(2100)
+        : DateTime(year.endDate.year, year.endDate.month, year.endDate.day);
+    final current = end ? _endDate : _date;
     final picked = await showSchoolDatePicker(
       context: context,
-      initialDate: end ? _endDate : _date,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
+      initialDate: _clamp(
+        DateTime(current.year, current.month, current.day),
+        first,
+        last,
+      ),
+      firstDate: first,
+      lastDate: last,
       helpText: end ? 'Last day' : 'First day',
     );
     if (picked == null) return;
     setState(() {
+      _dateError = null;
       if (end) {
         _endDate = picked;
       } else {
@@ -99,12 +141,47 @@ class _HolidayFormDialogState extends ConsumerState<HolidayFormDialog> {
     return go ?? false;
   }
 
+  Future<bool> _confirmWeeklyOff(String warning) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Already a weekly off'),
+        content: Text(warning),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            key: const ValueKey('save-on-weekly-off'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Save anyway'),
+          ),
+        ],
+      ),
+    );
+    return go ?? false;
+  }
+
   Future<void> _submit() async {
+    setState(() => _dateError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final end = _multiDay ? _endDate : null;
-    final rangeError = HolidayRules.checkRange(_date, end);
-    if (rangeError != null) {
-      context.showSnackBar(rangeError, isError: true);
+    final year = _year;
+    final dateError =
+        HolidayRules.checkRange(_date, end) ??
+        (year == null
+            ? null
+            : HolidayRules.outsideYear(
+                _date,
+                end,
+                yearStart: year.startDate,
+                yearEnd: year.endDate,
+                yearName: year.name,
+                format: formatDisplayDate,
+              ));
+    if (dateError != null) {
+      setState(() => _dateError = dateError);
       return;
     }
 
@@ -140,6 +217,32 @@ class _HolidayFormDialogState extends ConsumerState<HolidayFormDialog> {
     if (overlapping.isNotEmpty && !await _confirmOverlap(overlapping)) return;
     if (!mounted) return;
 
+    // SET-01-OBS-04: a holiday wholly on weekly offs is allowed, not silent.
+    if (_status == ActivationStatus.active) {
+      WorkingDays? week;
+      try {
+        week = await ref.read(
+          workingDaysProvider((
+            schoolId: widget.schoolId,
+            branchId: widget.branchId,
+          )).future,
+        );
+      } catch (_) {
+        week = null; // the server does not need it; only the warning does
+      }
+      if (!mounted) return;
+      final warning = week == null
+          ? null
+          : HolidayRules.weeklyOffWarning(
+              _date,
+              end,
+              offLabel: week.weeklyOffLabel,
+              format: formatDisplayDate,
+            );
+      if (warning != null && !await _confirmWeeklyOff(warning)) return;
+      if (!mounted) return;
+    }
+
     final repository = ref.read(calendarRepositoryProvider);
     final success = await ref
         .read(calendarWriteControllerProvider.notifier)
@@ -159,6 +262,11 @@ class _HolidayFormDialogState extends ConsumerState<HolidayFormDialog> {
       Navigator.of(context).pop(true);
     } else {
       final error = ref.read(calendarWriteControllerProvider).error;
+      if (error is ValidationFailure &&
+          error.keys.any((k) => k == 'date' || k == 'endDate')) {
+        setState(() => _dateError = error.message);
+        return;
+      }
       context.showSnackBar(
         error == null ? 'Unable to save the holiday.' : userMessageFor(error),
         isError: true,
@@ -176,6 +284,13 @@ class _HolidayFormDialogState extends ConsumerState<HolidayFormDialog> {
   @override
   Widget build(BuildContext context) {
     final isSaving = ref.watch(calendarWriteControllerProvider).isLoading;
+    // Kept loaded: the year's dates bound the picker and the check (DEF-06).
+    ref.watch(
+      academicYearsProvider((
+        schoolId: widget.schoolId,
+        branchId: widget.branchId,
+      )),
+    );
 
     return AppForm(
       formKey: _formKey,
@@ -212,6 +327,15 @@ class _HolidayFormDialogState extends ConsumerState<HolidayFormDialog> {
               onPressed: () => _pickDate(end: true),
               icon: const Icon(Icons.event_available),
               label: Text('Last day: ${formatDisplayDate(_endDate)}'),
+            ),
+          if (_dateError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                _dateError!,
+                key: const ValueKey('holiday-date-error'),
+                style: TextStyle(color: context.colors.error),
+              ),
             ),
           const SizedBox(height: AppSpacing.sm),
           TextFormField(

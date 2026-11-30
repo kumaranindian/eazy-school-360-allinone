@@ -82,17 +82,22 @@ abstract class FeeConfigRepository {
     required String actorId,
   });
 
+  /// Cancels / re-activates a student's fee, with a reason (FEE-01-DEF-02).
   Future<void> setAssignmentActive(
     StudentFeeAssignment assignment,
     bool active, {
+    required String reason,
     required String actorId,
   });
 
+  /// Adds or changes the concession of an existing fee (FEE-01-DEF-01).
   Future<void> setConcession(
     StudentFeeAssignment assignment, {
     required ConcessionType type,
     required int value,
     String? reason,
+    String? approvedByName,
+    required String effectiveFromKey,
     required String actorId,
   });
 }
@@ -261,6 +266,17 @@ class CollectPaymentRequest {
   final String collectorName;
   final InvoiceSchoolInfo info;
 
+  /// "Name (Role)" on the receipt (names, not emails).
+  final String? collectorRole;
+
+  /// FEE-01-DEF-04: why a reference already on another active payment is
+  /// recorded again (required in that case, by the app and the rules).
+  final String? referenceNote;
+
+  /// FEE-01-OBS-04: cheque details (cheques start as RECEIVED).
+  final String? bankName;
+  final String? chequeDateKey;
+
   const CollectPaymentRequest({
     required this.schoolId,
     required this.branchId,
@@ -275,6 +291,24 @@ class CollectPaymentRequest {
     required this.collectorId,
     required this.collectorName,
     required this.info,
+    this.collectorRole,
+    this.referenceNote,
+    this.bankName,
+    this.chequeDateKey,
+  });
+}
+
+/// An active payment that already carries a reference (FEE-01-DEF-04).
+class ReferenceUse {
+  final String receiptNumber;
+  final int amountMinor;
+  final String paymentDateKey;
+  final String currency;
+  const ReferenceUse({
+    required this.receiptNumber,
+    required this.amountMinor,
+    required this.paymentDateKey,
+    this.currency = 'INR',
   });
 }
 
@@ -285,6 +319,24 @@ abstract class PaymentRepository {
   /// already exists the earlier result is returned and nothing is written
   /// (idempotent retry).
   Future<String> collectPayment(CollectPaymentRequest request);
+
+  /// FEE-01-DEF-04: the active payment of the school that already has this
+  /// cheque / UPI / bank reference, or null.
+  Future<ReferenceUse?> findReferenceUse({
+    required String schoolId,
+    required String methodWire,
+    required String referenceNo,
+  });
+
+  /// FEE-01-OBS-04: a cheque RECEIVED -> CLEARED or BOUNCED (the
+  /// `setChequeStatus` callable; bounced reverses the payment and may add a
+  /// bounce charge).
+  Future<void> setChequeStatus({
+    required Payment payment,
+    required bool cleared,
+    String? note,
+    int bounceChargeMinor = 0,
+  });
 
   Future<void> reversePayment({
     required Payment payment,

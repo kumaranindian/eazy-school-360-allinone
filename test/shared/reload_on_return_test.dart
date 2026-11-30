@@ -58,4 +58,49 @@ void main() {
     await tester.pumpAndSettle();
     expect(reloads, 2);
   });
+
+  testWidgets(
+    'STU-01-DEF-02: admit -> profile -> back arrow (a Navigator pop) reloads',
+    (tester) async {
+      reloads = 0;
+      final router = GoRouter(
+        initialLocation: '/students',
+        routes: [
+          GoRoute(
+            path: '/students',
+            builder: (_, __) => const Scaffold(body: _List()),
+            routes: [
+              GoRoute(
+                path: 'new',
+                builder: (_, __) => const Scaffold(body: Text('admit')),
+              ),
+              GoRoute(
+                path: ':id',
+                builder: (_, s) => Scaffold(
+                  appBar: AppBar(
+                    title: Text('profile ${s.pathParameters['id']}'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      await tester.pumpAndSettle();
+
+      router.push('/students/new');
+      await tester.pumpAndSettle();
+      // The wizard saves and opens the new profile (go keeps /students below).
+      router.go('/students/s1');
+      await tester.pumpAndSettle();
+      expect(reloads, 0);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('list'), findsOneWidget);
+      expect(reloads, 1);
+    },
+  );
 }

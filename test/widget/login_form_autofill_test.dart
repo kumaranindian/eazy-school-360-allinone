@@ -1,4 +1,6 @@
+import 'package:eazy_school_360/core/errors/error_mapper.dart';
 import 'package:eazy_school_360/features/authentication/presentation/providers/auth_providers.dart';
+import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:eazy_school_360/features/authentication/presentation/widgets/login_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -27,8 +29,11 @@ int _finishCalls(WidgetTester tester) => tester.testTextInput.log
     .where((c) => c.method == 'TextInput.finishAutofillContext')
     .length;
 
-Future<FakeAuthRepository> _pump(WidgetTester tester) async {
-  final repo = FakeAuthRepository();
+Future<FakeAuthRepository> _pump(
+  WidgetTester tester, {
+  Object? signInError,
+}) async {
+  final repo = FakeAuthRepository()..signInError = signInError;
   await tester.pumpWidget(
     ProviderScope(
       overrides: [authRepositoryProvider.overrideWithValue(repo)],
@@ -70,4 +75,62 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     expect(_finishCalls(tester), greaterThan(0));
   });
+
+  String emailText(WidgetTester tester) => tester
+      .widget<EditableText>(
+        find.descendant(
+          of: _field('Email'),
+          matching: find.byType(EditableText),
+        ),
+      )
+      .controller
+      .text;
+
+  for (final code in [
+    'wrong-password',
+    'user-not-found',
+    'invalid-credential',
+    'invalid-login-credentials',
+  ]) {
+    testWidgets('PAR-01-DEF-03: $code says "Incorrect email or password", '
+        'keeps the email and clears the password', (tester) async {
+      await _pump(
+        tester,
+        signInError: mapExceptionToFailure(
+          fb.FirebaseAuthException(code: code),
+        ),
+      );
+      await _signIn(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Incorrect email or password.'), findsOneWidget);
+      expect(emailText(tester), 'admin@avail404.com');
+      expect(_passwordText(tester), isEmpty);
+    });
+  }
+
+  testWidgets('PAR-01-DEF-03: a rate limit says to try later', (tester) async {
+    await _pump(
+      tester,
+      signInError: mapExceptionToFailure(
+        fb.FirebaseAuthException(code: 'too-many-requests'),
+      ),
+    );
+    await _signIn(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Too many attempts, try again later.'), findsOneWidget);
+  });
+
+  testWidgets(
+    'PAR-01-OBS-01: autofill is username + password; nothing pre-filled',
+    (tester) async {
+      await _pump(tester);
+      TextField field(String label) => tester.widget<TextField>(
+        find.descendant(of: _field(label), matching: find.byType(TextField)),
+      );
+      expect(field('Email').autofillHints, [AutofillHints.username]);
+      expect(field('Password').autofillHints, [AutofillHints.password]);
+      expect(emailText(tester), isEmpty);
+      expect(_passwordText(tester), isEmpty);
+    },
+  );
 }

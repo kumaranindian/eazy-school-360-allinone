@@ -2,6 +2,7 @@ import '../../../../core/regional/school_time.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/errors/app_failure.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -9,6 +10,7 @@ import '../../../../core/utils/date_formatting.dart';
 import '../../../../core/validators/validators.dart';
 import '../../domain/academic_year.dart';
 import '../../domain/academic_year_status.dart';
+import '../../domain/school_academic_year.dart';
 import '../providers/academic_structure_providers.dart';
 import '../../../../shared/forms/app_form.dart';
 import '../../../../shared/dates/school_date_picker.dart';
@@ -46,6 +48,9 @@ class _AcademicYearFormDialogState
 
   bool get _linked => widget.existing.schoolYearId != null;
 
+  /// Shown under the dates (SET-01-DEF-04), cleared on a new pick.
+  String? _dateError;
+
   Future<void> _pickDate({required bool isStart}) async {
     final picked = await showSchoolDatePicker(
       context: context,
@@ -54,24 +59,19 @@ class _AcademicYearFormDialogState
       lastDate: DateTime(2100),
     );
     if (picked != null) {
-      setState(() => isStart ? _startDate = picked : _endDate = picked);
+      setState(() {
+        isStart ? _startDate = picked : _endDate = picked;
+        _dateError = null;
+      });
     }
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool makeCurrent = false}) async {
+    setState(() => _dateError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    if (_startDate == null || _endDate == null) {
-      context.showSnackBar(
-        'Please choose both a start and end date.',
-        isError: true,
-      );
-      return;
-    }
-    if (!_endDate!.isAfter(_startDate!)) {
-      context.showSnackBar(
-        'End date must be after the start date.',
-        isError: true,
-      );
+    final range = SchoolYearRules.rangeProblem(_startDate, _endDate);
+    if (range != null) {
+      setState(() => _dateError = range);
       return;
     }
 
@@ -93,6 +93,7 @@ class _AcademicYearFormDialogState
           () => repository.updateAcademicYear(
             year,
             updatedBy: widget.currentUserId,
+            makeCurrent: makeCurrent,
           ),
         );
 
@@ -101,6 +102,36 @@ class _AcademicYearFormDialogState
       Navigator.of(context).pop(true);
     } else {
       final error = ref.read(academicStructureWriteControllerProvider).error;
+      // One current year per branch: confirm, then switch in one go.
+      if (error is ValidationFailure &&
+          error.keys.contains('CURRENT_YEAR_EXISTS') &&
+          !makeCurrent) {
+        final sure = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Change the current year?'),
+            content: Text(error.message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const ValueKey('confirm-make-current'),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Make current'),
+              ),
+            ],
+          ),
+        );
+        if (sure == true && mounted) await _submit(makeCurrent: true);
+        return;
+      }
+      if (error is ValidationFailure &&
+          error.keys.any((k) => k == 'startDate' || k == 'endDate')) {
+        setState(() => _dateError = error.message);
+        return;
+      }
       context.showSnackBar(
         error == null
             ? 'Unable to save the academic year.'
@@ -173,6 +204,15 @@ class _AcademicYearFormDialogState
               ),
             ],
           ),
+          if (_dateError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                _dateError!,
+                key: const ValueKey('academic-year-date-error'),
+                style: TextStyle(color: context.colors.error),
+              ),
+            ),
           const SizedBox(height: AppSpacing.sm),
           DropdownButtonFormField<AcademicYearStatus>(
             isExpanded: true,

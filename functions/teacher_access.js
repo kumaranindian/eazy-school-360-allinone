@@ -44,6 +44,72 @@ function buildTeacherAccess({ schoolId, branchId, staffId, staff, assignments, n
   };
 }
 
+// ---- parent messages (PAR-01-TC-22) ------------------------------------------
+//
+// messageContacts/{staffId} is how a parent finds a teacher to message. Class
+// teachers accept parent messages BY DEFAULT (school setting
+// `schools/{s}.parentsMessageClassTeachers`, default on); a teacher can opt
+// out (`choice: 'OFF'`) or opt in for their subjects too (`choice: 'ON'`) from
+// the Messages screen or their profile. Rebuilt here with teacherAccess, so it
+// follows the assignments without the teacher ever opening Messages.
+
+const sectionKeyOf = (a) => `${a.academicYearId}__${a.classId}__${a.sectionId}`;
+
+/**
+ * Pure: the contact document for a teacher, or null when they have none.
+ * [existing] is the current document (its `choice` is the teacher's own).
+ */
+function buildMessageContact({ schoolId, branchId, staffId, staff, assignments, existing, defaultOn, subjectNames = {}, now }) {
+  if (!staff || !staff.userId || staff.status !== 'ACTIVE' || staff.isTeacher !== true) return null;
+  const choice = existing && (existing.choice === 'ON' || existing.choice === 'OFF') ? existing.choice : null;
+  const live = assignments.filter((a) => a.status === 'ACTIVE' && a.academicYearId && a.classId && a.sectionId);
+  const classTeacher = live.filter((a) => a.isClassTeacher === true);
+  // Opted in: every class taught; by default: only the classes they lead.
+  const chosen = choice === 'ON' ? live : classTeacher;
+  const scopes = [];
+  const sections = new Set();
+  const names = {};
+  for (const a of chosen) {
+    const sk = sectionKeyOf(a);
+    const subject = a.isClassTeacher === true ? 'CLASS_TEACHER' : a.subjectId;
+    if (!subject) continue;
+    sections.add(sk);
+    const key = `${sk}__${subject}`;
+    if (!scopes.includes(key)) scopes.push(key);
+    if (subject !== 'CLASS_TEACHER') names[key] = subjectNames[`${a.academicYearId}/${subject}`] || subject;
+  }
+  const enabled = choice === 'OFF' ? false : choice === 'ON' ? scopes.length > 0 : defaultOn && scopes.length > 0;
+  const name = [staff.firstName, staff.middleName, staff.lastName].filter(Boolean).join(' ') || staff.displayName || '';
+  return {
+    schoolId, branchId, staffId, userId: staff.userId, name,
+    enabled, choice, byDefault: choice === null,
+    sectionKeys: [...sections].sort(), scopes: scopes.sort(), subjectNames: names,
+    updatedAt: now,
+  };
+}
+
+async function refreshMessageContact({ db, now }, schoolId, branchId, staffId, staff, assignments) {
+  const b = branchRef(db, schoolId, branchId);
+  const ref = b.collection('messageContacts').doc(staffId);
+  const [existingSnap, schoolSnap] = await Promise.all([ref.get(), db.collection('schools').doc(schoolId).get()]);
+  const existing = existingSnap.exists ? existingSnap.data() : null;
+  const defaultOn = !(schoolSnap.exists && schoolSnap.data().parentsMessageClassTeachers === false);
+  const subjectNames = {};
+  if (existing && existing.choice === 'ON') {
+    for (const a of assignments) {
+      if (!a.subjectId || a.isClassTeacher === true || !a.academicYearId) continue;
+      const k = `${a.academicYearId}/${a.subjectId}`;
+      if (subjectNames[k]) continue;
+      const s = await b.collection('academicYears').doc(a.academicYearId).collection('subjects').doc(a.subjectId).get();
+      if (s.exists && s.data().name) subjectNames[k] = s.data().name;
+    }
+  }
+  const built = buildMessageContact({ schoolId, branchId, staffId, staff, assignments, existing, defaultOn, subjectNames, now });
+  if (built) await ref.set(built);
+  else if (existing && existing.enabled) await ref.update({ enabled: false, updatedAt: now });
+  return built;
+}
+
 /** Rebuilds (or removes) the access document of one staff member. */
 async function refreshStaffAccess({ db, now }, schoolId, branchId, staffId) {
   const b = branchRef(db, schoolId, branchId);
@@ -53,6 +119,7 @@ async function refreshStaffAccess({ db, now }, schoolId, branchId, staffId) {
     ? (await b.collection('teacherAssignments').where('teacherStaffId', '==', staffId).where('status', '==', 'ACTIVE').get()).docs.map((d) => d.data())
     : [];
   const built = buildTeacherAccess({ schoolId, branchId, staffId, staff, assignments, now });
+  await refreshMessageContact({ db, now }, schoolId, branchId, staffId, staff, assignments);
   if (built) {
     await b.collection('teacherAccess').doc(built.uid).set(built.data);
     return { uid: built.uid, sections: built.data.sectionKeys.length };
@@ -78,4 +145,4 @@ async function refreshBranchAccess(ctx, schoolId, branchId) {
   return { teachers: staff.docs.length, written };
 }
 
-module.exports = { buildTeacherAccess, refreshStaffAccess, removeAccessFor, refreshBranchAccess };
+module.exports = { buildTeacherAccess, buildMessageContact, refreshMessageContact, refreshStaffAccess, removeAccessFor, refreshBranchAccess };

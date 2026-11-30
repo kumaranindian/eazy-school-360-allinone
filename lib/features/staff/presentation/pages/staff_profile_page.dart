@@ -14,7 +14,9 @@ import '../../../../shared/loading/async_value_widget.dart';
 import '../../../students/presentation/widgets/person_photo_picker.dart';
 import '../../domain/staff.dart';
 import '../providers/staff_providers.dart';
-import '../widgets/link_user_dialog.dart';
+import '../../../users/domain/login_provisioning.dart';
+import '../../../users/presentation/widgets/provision_logins_dialog.dart';
+import '../widgets/staff_login_access.dart';
 import '../widgets/staff_branch_scope.dart';
 import '../widgets/staff_documents_tab.dart';
 import '../widgets/staff_status_chip.dart';
@@ -117,16 +119,39 @@ class StaffProfileView extends ConsumerWidget {
                         onPressed: () =>
                             context.push('/staff/${staff.staffId}/edit'),
                       ),
+                      // STF-01-OBS-03: one clear action. Without a login it
+                      // opens "Give login access"; with one, its settings.
                       IconButton(
-                        icon: const Icon(Icons.link),
-                        tooltip: 'Application account',
-                        onPressed: () => showAdaptiveAppDialog<bool>(
-                          context: context,
-                          builder: (context) => LinkUserDialog(
-                            staff: staff,
-                            currentUserId: userId,
-                          ),
-                        ),
+                        key: const ValueKey('staff-give-login'),
+                        icon: const Icon(Icons.key_outlined),
+                        tooltip: staff.userId == null
+                            ? 'Give login access'
+                            : 'Login access',
+                        onPressed: () async {
+                          final Future<bool?> opened = staff.userId == null
+                              ? showProvisionLoginsDialog(
+                                  context: context,
+                                  schoolId: staff.schoolId,
+                                  branchId: staff.branchId,
+                                  kind: LoginKind.staff,
+                                  people: [
+                                    (
+                                      id: staff.staffId,
+                                      name: staff.displayName,
+                                      email: staff.email,
+                                    ),
+                                  ],
+                                )
+                              : openStaffLoginAccess(
+                                  context,
+                                  schoolId: staff.schoolId,
+                                  branchId: staff.branchId,
+                                  staff: staff,
+                                );
+                          if (await opened == true && context.mounted) {
+                            ref.invalidate(staffProvider);
+                          }
+                        },
                       ),
                       IconButton(
                         icon: const Icon(Icons.flag_outlined),
@@ -234,13 +259,15 @@ class _ProfileTab extends ConsumerWidget {
       ),
       if (canManage)
         _SectionCard(
-          title: 'Application account',
+          title: 'Sign-in',
           rows: [
             _Row(
-              'Account',
+              'Login',
               staff.userId == null
-                  ? 'Not linked — this person does not sign in'
-                  : 'Linked (ID ${staff.userId})',
+                  ? 'None yet. Use "Give login access" (key icon above) to '
+                        'let this person sign in.'
+                  : 'Has a login. The key icon above changes or switches it '
+                        'off.',
             ),
           ],
         ),

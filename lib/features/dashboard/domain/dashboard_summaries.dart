@@ -21,6 +21,10 @@ class AttendanceToday {
   final int marked;
   final int registersTaken;
 
+  /// ATT-01-OBS-04: "Holiday: Diwali" / "Weekly off (Sunday)" when today is
+  /// not a school day; then nothing is pending.
+  final String? noSchoolLabel;
+
   /// Attended students weighted as in the reports (half day 0.5). Defaults
   /// to [present] (no half days).
   final double? _attended;
@@ -32,7 +36,10 @@ class AttendanceToday {
     required this.marked,
     required this.registersTaken,
     double? attended,
+    this.noSchoolLabel,
   }) : _attended = attended;
+
+  bool get isSchoolDay => noSchoolLabel == null;
 
   double get attended => _attended ?? present.toDouble();
 
@@ -42,8 +49,9 @@ class AttendanceToday {
 
   int get attendancePercent => (attendanceRate * 100).round();
 
-  /// Students without a mark yet (never negative if the data disagrees).
-  int get notMarked => (expected - marked).clamp(0, expected);
+  /// Students without a mark yet (never negative if the data disagrees);
+  /// none on a holiday or weekly off.
+  int get notMarked => isSchoolDay ? (expected - marked).clamp(0, expected) : 0;
 
   /// Nothing has been recorded today.
   bool get isEmpty => registersTaken == 0 || marked == 0;
@@ -56,6 +64,7 @@ class AttendanceToday {
   factory AttendanceToday.from({
     required int expectedStudents,
     required Iterable<AttendanceDay> registers,
+    String? noSchoolLabel,
   }) {
     var total = const AttendanceTally();
     var taken = 0;
@@ -72,6 +81,7 @@ class AttendanceToday {
       marked: total.marked,
       registersTaken: taken,
       attended: total.attendedDays,
+      noSchoolLabel: noSchoolLabel,
     );
   }
 }

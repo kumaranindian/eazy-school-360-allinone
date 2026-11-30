@@ -247,7 +247,34 @@ class FakePaymentRepository implements PaymentRepository {
   Future<void> Function()? gate;
   Receipt? receipt;
 
+  /// FEE-01-DEF-04: references already on an active payment.
+  final Map<String, ReferenceUse> usedReferences = {};
+
+  /// FEE-01-OBS-04: cheque status changes asked for.
+  final List<({String paymentId, bool cleared, int charge})> chequeChanges = [];
+
   FakePaymentRepository({this.payments = const []});
+
+  @override
+  Future<ReferenceUse?> findReferenceUse({
+    required String schoolId,
+    required String methodWire,
+    required String referenceNo,
+  }) async => usedReferences[referenceNo.trim()];
+
+  @override
+  Future<void> setChequeStatus({
+    required Payment payment,
+    required bool cleared,
+    String? note,
+    int bounceChargeMinor = 0,
+  }) async {
+    chequeChanges.add((
+      paymentId: payment.paymentId,
+      cleared: cleared,
+      charge: bounceChargeMinor,
+    ));
+  }
 
   @override
   Future<String> collectPayment(CollectPaymentRequest request) async {

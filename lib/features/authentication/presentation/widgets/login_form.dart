@@ -28,6 +28,9 @@ class _LoginFormState extends ConsumerState<LoginForm> {
   bool _obscurePassword = true;
   bool _phoneMode = false;
 
+  /// PAR-01-DEF-03: why the sign-in failed, under the password field.
+  String? _signInError;
+
   @override
   void dispose() {
     _forgetPassword();
@@ -46,6 +49,7 @@ class _LoginFormState extends ConsumerState<LoginForm> {
   }
 
   Future<void> _submit() async {
+    setState(() => _signInError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     await ref
@@ -67,7 +71,10 @@ class _LoginFormState extends ConsumerState<LoginForm> {
       return;
     }
     if (state.hasError) {
-      context.showSnackBar(userMessageFor(state.error!), isError: true);
+      // Keep the email, clear the password, say what went wrong where the
+      // person is looking (a snackbar was easy to miss).
+      _passwordController.clear();
+      setState(() => _signInError = userMessageFor(state.error!));
       return;
     }
     _forgetPassword();
@@ -106,7 +113,9 @@ class _LoginFormState extends ConsumerState<LoginForm> {
             TextFormField(
               controller: _emailController,
               enabled: !isSubmitting,
-              autofillHints: const [AutofillHints.email],
+              // PAR-01-OBS-01: autocomplete="username" / "current-password";
+              // nothing is pre-filled from app state.
+              autofillHints: const [AutofillHints.username],
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
               decoration: const InputDecoration(
@@ -136,8 +145,25 @@ class _LoginFormState extends ConsumerState<LoginForm> {
                 ),
               ),
               validator: Validators.password,
+              onChanged: (_) {
+                if (_signInError != null) setState(() => _signInError = null);
+              },
               onFieldSubmitted: (_) => _submit(),
             ),
+            if (_signInError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _signInError!,
+                    key: const ValueKey('sign-in-error'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ),
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(

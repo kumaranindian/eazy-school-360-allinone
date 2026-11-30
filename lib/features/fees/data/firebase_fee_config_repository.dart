@@ -1,4 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+
+import '../../../core/config/functions_region.dart';
+import '../../../core/errors/setup_callable.dart';
 
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/errors/app_failure.dart';
@@ -17,6 +21,12 @@ import 'fee_firestore.dart';
 /// atomic chunks of [assignChunkSize]; each chunk is a transaction that
 /// re-checks existence, so re-running a bulk assignment never duplicates.
 class FirebaseFeeConfigRepository implements FeeConfigRepository {
+  FirebaseFunctions? _functionsOverride;
+  FirebaseFunctions get _functions => _functionsOverride ?? appFunctions();
+
+  /// Tests pass their own Functions instance.
+  set functions(FirebaseFunctions f) => _functionsOverride = f;
+
   final FirebaseFirestore _firestore;
 
   static const int assignChunkSize = 20;
@@ -498,75 +508,51 @@ class FirebaseFeeConfigRepository implements FeeConfigRepository {
     }
   }
 
+  /// FEE-01-DEF-02: through the `setFeeAssignmentStatus` callable (a
+  /// reason, an audit entry; refused while an issued invoice is unpaid).
   @override
   Future<void> setAssignmentActive(
     StudentFeeAssignment assignment,
     bool active, {
+    required String reason,
     required String actorId,
   }) async {
-    try {
-      final paths = _paths(assignment.schoolId, assignment.branchId);
-      final batch = _firestore.batch()
-        ..update(paths.assignments.doc(assignment.assignmentId), {
-          FirestoreFields.status: active ? 'ACTIVE' : 'CANCELLED',
-          FirestoreFields.updatedAt: FieldValue.serverTimestamp(),
-          FirestoreFields.updatedBy: actorId,
-        });
-      paths.audit(
-        batch,
-        type: active
-            ? 'FEE_ASSIGNMENT_REACTIVATED'
-            : 'FEE_ASSIGNMENT_CANCELLED',
-        actorId: actorId,
-        details: {'assignmentId': assignment.assignmentId},
-      );
-      await batch.commit();
-    } catch (error, stackTrace) {
-      throw mapExceptionToFailure(error, stackTrace);
-    }
+    await callSetup(_functions, 'setFeeAssignmentStatus', {
+      'schoolId': assignment.schoolId,
+      'branchId': assignment.branchId,
+      'assignmentId': assignment.assignmentId,
+      'active': active,
+      'reason': reason,
+    });
   }
 
+  /// FEE-01-DEF-01: through the `setFeeConcession` callable. Applies to
+  /// invoices issued from [effectiveFromKey]; issued ones are unchanged.
   @override
   Future<void> setConcession(
     StudentFeeAssignment assignment, {
     required ConcessionType type,
     required int value,
     String? reason,
+    String? approvedByName,
+    required String effectiveFromKey,
     required String actorId,
   }) async {
-    try {
-      final problem = StudentFeeAssignment.validateConcession(
-        type,
-        value,
-        reason,
-      );
-      if (problem != null) throw ValidationFailure(problem);
-      final paths = _paths(assignment.schoolId, assignment.branchId);
-      final batch = _firestore.batch()
-        ..update(paths.assignments.doc(assignment.assignmentId), {
-          'concessionType': type.wireValue,
-          'concessionValue': type == ConcessionType.none ? 0 : value,
-          'concessionReason': type == ConcessionType.none ? null : reason,
-          'concessionApprovedBy': actorId,
-          FirestoreFields.updatedAt: FieldValue.serverTimestamp(),
-          FirestoreFields.updatedBy: actorId,
-        });
-      paths.audit(
-        batch,
-        type: 'FEE_CONCESSION_CHANGED',
-        actorId: actorId,
-        details: {
-          'assignmentId': assignment.assignmentId,
-          'previousType': assignment.concessionType.wireValue,
-          'previousValue': assignment.concessionValue,
-          'type': type.wireValue,
-          'value': value,
-          'reason': reason,
-        },
-      );
-      await batch.commit();
-    } catch (error, stackTrace) {
-      throw mapExceptionToFailure(error, stackTrace);
-    }
+    final problem = StudentFeeAssignment.validateConcession(
+      type,
+      value,
+      reason,
+    );
+    if (problem != null) throw ValidationFailure(problem);
+    await callSetup(_functions, 'setFeeConcession', {
+      'schoolId': assignment.schoolId,
+      'branchId': assignment.branchId,
+      'assignmentId': assignment.assignmentId,
+      'type': type.wireValue,
+      'value': type == ConcessionType.none ? 0 : value,
+      'reason': reason ?? '',
+      'approvedByName': ?approvedByName,
+      'effectiveFromKey': effectiveFromKey,
+    });
   }
 }

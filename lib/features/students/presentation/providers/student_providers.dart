@@ -82,6 +82,7 @@ class StudentWriteController extends AsyncNotifier<void> {
     required String classId,
     required String sectionId,
     String? rollNumber,
+    String? ageOverrideReason,
     required String createdBy,
   }) async {
     String? newId;
@@ -94,6 +95,7 @@ class StudentWriteController extends AsyncNotifier<void> {
             classId: classId,
             sectionId: sectionId,
             rollNumber: rollNumber,
+            ageOverrideReason: ageOverrideReason,
             createdBy: createdBy,
           );
     });
@@ -127,29 +129,39 @@ class StudentWriteController extends AsyncNotifier<void> {
         ),
   );
 
-  Future<bool> changeStatus({
+  /// The result on success (unpaid invoices, the Re-admit roll number),
+  /// null on failure (the error is in [state]).
+  Future<StudentStatusResult?> changeStatus({
     required String schoolId,
     required String branchId,
     required String studentId,
     required StudentStatus status,
     required DateTime effectiveDate,
+    String? reasonCode,
     String? reason,
     String? notes,
+    ReadmitPlacement? placement,
     required String updatedBy,
-  }) => _run(
-    () => ref
-        .read(studentRepositoryProvider)
-        .changeStudentStatus(
-          schoolId: schoolId,
-          branchId: branchId,
-          studentId: studentId,
-          status: status,
-          effectiveDate: effectiveDate,
-          reason: reason,
-          notes: notes,
-          updatedBy: updatedBy,
-        ),
-  );
+  }) async {
+    StudentStatusResult? out;
+    final ok = await _run(() async {
+      out = await ref
+          .read(studentRepositoryProvider)
+          .changeStudentStatus(
+            schoolId: schoolId,
+            branchId: branchId,
+            studentId: studentId,
+            status: status,
+            effectiveDate: effectiveDate,
+            reasonCode: reasonCode,
+            reason: reason,
+            notes: notes,
+            placement: placement,
+            updatedBy: updatedBy,
+          );
+    });
+    return ok ? out : null;
+  }
 
   Future<bool> addExtraPlacement({
     required String schoolId,
@@ -195,7 +207,8 @@ class StudentWriteController extends AsyncNotifier<void> {
         ),
   );
 
-  Future<bool> transferStudent({
+  /// The new roll number and placement on success, null on failure.
+  Future<PlacementMoveResult?> transferStudent({
     required String schoolId,
     required String branchId,
     required String studentId,
@@ -204,22 +217,30 @@ class StudentWriteController extends AsyncNotifier<void> {
     required String newSectionId,
     String? newRollNumber,
     required AcademicRecordStatus closeOldRecordAs,
+    required DateTime effectiveDate,
+    required String reason,
     required String updatedBy,
-  }) => _run(
-    () => ref
-        .read(studentRepositoryProvider)
-        .transferStudent(
-          schoolId: schoolId,
-          branchId: branchId,
-          studentId: studentId,
-          newAcademicYearId: newAcademicYearId,
-          newClassId: newClassId,
-          newSectionId: newSectionId,
-          newRollNumber: newRollNumber,
-          closeOldRecordAs: closeOldRecordAs,
-          updatedBy: updatedBy,
-        ),
-  );
+  }) async {
+    PlacementMoveResult? out;
+    final ok = await _run(() async {
+      out = await ref
+          .read(studentRepositoryProvider)
+          .transferStudent(
+            schoolId: schoolId,
+            branchId: branchId,
+            studentId: studentId,
+            newAcademicYearId: newAcademicYearId,
+            newClassId: newClassId,
+            newSectionId: newSectionId,
+            newRollNumber: newRollNumber,
+            closeOldRecordAs: closeOldRecordAs,
+            effectiveDate: effectiveDate,
+            reason: reason,
+            updatedBy: updatedBy,
+          );
+    });
+    return ok ? out : null;
+  }
 
   Future<bool> linkParent({
     required String schoolId,

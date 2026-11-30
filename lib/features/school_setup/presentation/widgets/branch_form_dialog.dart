@@ -6,6 +6,8 @@ import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/validators/validators.dart';
 import '../../domain/branch.dart';
+import '../../../../core/regional/regional_providers.dart';
+import '../../../../shared/forms/server_field_errors.dart';
 import '../../domain/branch_status.dart';
 import '../providers/school_profile_providers.dart';
 import '../../../../shared/forms/app_form.dart';
@@ -42,7 +44,14 @@ class _BranchFormDialogState extends ConsumerState<BranchFormDialog> {
   );
   late final _city = TextEditingController(text: widget.existing?.city);
   late final _state = TextEditingController(text: widget.existing?.state);
-  late BranchStatus _status = widget.existing?.status ?? BranchStatus.active;
+  late final _postalCode = TextEditingController(
+    text: widget.existing?.postalCode,
+  );
+  final _serverErrors = ServerFieldErrors();
+  static const _fields = ['name', 'code', 'email', 'phone', 'postalCode'];
+
+  /// The school's country (Regional settings) decides the phone and PIN rules.
+  String get _country => ref.read(regionalSettingsProvider).countryCode;
 
   bool get _isEditing => widget.existing != null;
 
@@ -67,11 +76,15 @@ class _BranchFormDialogState extends ConsumerState<BranchFormDialog> {
       name: _name.text.trim(),
       code: _code.text.trim(),
       email: _email.text.trim(),
-      phone: _phone.text.trim(),
+      phone: Validators.normalizePhone(_phone.text, countryCode: _country),
       addressLine1: _addressLine1.text.trim(),
+      // Not on this form: kept as they are.
+      addressLine2: widget.existing?.addressLine2,
       city: _city.text.trim(),
       state: _state.text.trim(),
-      status: _status,
+      postalCode: _postalCode.text.trim(),
+      // A status change goes through BranchStatusDialog (with a reason).
+      status: widget.existing?.status ?? BranchStatus.active,
     );
 
     final controller = ref.read(schoolProfileWriteControllerProvider.notifier);
@@ -87,6 +100,11 @@ class _BranchFormDialogState extends ConsumerState<BranchFormDialog> {
       Navigator.of(context).pop(true);
     } else {
       final error = ref.read(schoolProfileWriteControllerProvider).error;
+      if (_serverErrors.apply(error, _fields)) {
+        setState(() {});
+        _formKey.currentState?.validate();
+        return;
+      }
       context.showSnackBar(
         error == null
             ? 'Unable to save the branch. Please try again.'
@@ -106,6 +124,7 @@ class _BranchFormDialogState extends ConsumerState<BranchFormDialog> {
       _addressLine1,
       _city,
       _state,
+      _postalCode,
     ]) {
       c.dispose();
     }
@@ -130,25 +149,40 @@ class _BranchFormDialogState extends ConsumerState<BranchFormDialog> {
           TextFormField(
             controller: _name,
             decoration: const InputDecoration(labelText: 'Branch name'),
-            validator: (v) => Validators.required(v, fieldName: 'Branch name'),
+            onChanged: (_) => _serverErrors.clear('name'),
+            validator: _serverErrors.wrap(
+              'name',
+              (v) => Validators.required(v, fieldName: 'Branch name'),
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           TextFormField(
             controller: _code,
             decoration: const InputDecoration(labelText: 'Branch code'),
-            validator: _validateCode,
+            onChanged: (_) => _serverErrors.clear('code'),
+            validator: _serverErrors.wrap('code', _validateCode),
           ),
           const SizedBox(height: AppSpacing.sm),
           TextFormField(
             controller: _email,
             decoration: const InputDecoration(labelText: 'Email'),
-            validator: (v) =>
-                v == null || v.isEmpty ? null : Validators.email(v),
+            onChanged: (_) => _serverErrors.clear('email'),
+            validator: _serverErrors.wrap(
+              'email',
+              (v) => v == null || v.trim().isEmpty ? null : Validators.email(v),
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           TextFormField(
+            key: const ValueKey('branch-phone'),
             controller: _phone,
+            keyboardType: TextInputType.phone,
             decoration: const InputDecoration(labelText: 'Phone'),
+            onChanged: (_) => _serverErrors.clear('phone'),
+            validator: _serverErrors.wrap(
+              'phone',
+              (v) => Validators.phone(v, countryCode: _country),
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           TextFormField(
@@ -173,22 +207,20 @@ class _BranchFormDialogState extends ConsumerState<BranchFormDialog> {
               ),
             ],
           ),
-          if (_isEditing) ...[
-            const SizedBox(height: AppSpacing.sm),
-            DropdownButtonFormField<BranchStatus>(
-              isExpanded: true,
-              value: _status,
-              decoration: const InputDecoration(labelText: 'Status'),
-              items: [
-                for (final s in BranchStatus.values)
-                  DropdownMenuItem(
-                    value: s,
-                    child: Text(s.name == 'active' ? 'Active' : 'Inactive'),
-                  ),
-              ],
-              onChanged: (value) => setState(() => _status = value ?? _status),
+          const SizedBox(height: AppSpacing.sm),
+          TextFormField(
+            key: const ValueKey('branch-postal-code'),
+            controller: _postalCode,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: _country == 'IN' ? 'PIN code' : 'Postal code',
             ),
-          ],
+            onChanged: (_) => _serverErrors.clear('postalCode'),
+            validator: _serverErrors.wrap(
+              'postalCode',
+              (v) => Validators.postalCode(v, countryCode: _country),
+            ),
+          ),
           const SizedBox(height: AppSpacing.lg),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,

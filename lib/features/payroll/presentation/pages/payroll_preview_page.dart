@@ -149,7 +149,8 @@ class _PreviewState extends ConsumerState<_Preview> {
                 padding: const EdgeInsets.all(AppSpacing.md),
                 children: [
                   Text(
-                    '${periodLabel(data.period)}: ${data.workingDays} school days. '
+                    '${periodLabel(data.period)}: '
+                    '${data.totalDays > data.workingDays ? '${data.totalDays} days, ${data.workingDays} school days; holidays and weekly offs are paid' : '${data.workingDays} school days'}. '
                     'Days nobody marked: ${data.unmarkedDays == UnmarkedDays.paid ? 'paid' : 'not paid'}.',
                     style: text.bodyMedium,
                   ),
@@ -161,7 +162,7 @@ class _PreviewState extends ConsumerState<_Preview> {
                         title: Text(r.staff.name),
                         subtitle: Text(
                           r.hasStructure
-                              ? 'Paid ${daysText(r.paidDays)} of ${r.workingDays} days'
+                              ? 'Paid ${daysText(r.paidDays)} of ${r.totalDays} days'
                                     '${r.warningCount > 0 ? ' · ${r.warningCount} to check' : ''}'
                               : 'No salary structure',
                         ),
@@ -335,7 +336,7 @@ class _ExplainBody extends StatelessWidget {
         children: [
           Text(periodLabel(d.period), style: text.titleSmall),
           Text(
-            'Paid ${daysText(c.paidDays)} of ${c.workingDays} school days',
+            paidDaysText(c.paidDays, c.totalDays, c.workingDays),
             key: const ValueKey('explain-days'),
           ),
           const SizedBox(height: AppSpacing.xs),
@@ -355,6 +356,10 @@ class _ExplainBody extends StatelessWidget {
                 Chip(label: Text('Unpaid leave ${n('unpaidLeave')}')),
               if ((c.days['unmarked'] ?? 0) > 0)
                 Chip(label: Text('Not marked ${n('unmarked')}')),
+              if ((c.days['holiday'] ?? 0) > 0)
+                Chip(label: Text('Holidays (paid) ${n('holiday')}')),
+              if ((c.days['weeklyOff'] ?? 0) > 0)
+                Chip(label: Text('Weekly offs (paid) ${n('weeklyOff')}')),
               if ((c.days['notEmployed'] ?? 0) > 0)
                 Chip(label: Text('Not employed ${n('notEmployed')}')),
             ],

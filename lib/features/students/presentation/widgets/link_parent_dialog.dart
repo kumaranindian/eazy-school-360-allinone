@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/tenant/school_country.dart';
 import '../../../../core/constants/activation_status.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
@@ -252,7 +253,11 @@ class _LinkParentDialogState extends ConsumerState<LinkParentDialog> {
               controller: _phone,
               decoration: const InputDecoration(labelText: 'Phone'),
               keyboardType: TextInputType.phone,
-              validator: (v) => Validators.phone(v, required: true),
+              validator: (v) => Validators.phone(
+                v,
+                required: true,
+                countryCode: schoolCountryCode(ref),
+              ),
             ),
           ] else ...[
             TextField(

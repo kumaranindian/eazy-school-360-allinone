@@ -82,12 +82,26 @@ abstract final class FeePdf {
     FeeLetterhead l,
     String title,
     String number,
-    String copy,
-  ) {
+    String copy, {
+    Uint8List? logo,
+  }) {
     final name = l.schoolName.isEmpty ? 'School' : l.schoolName;
+    pw.ImageProvider? image;
+    try {
+      image = logo == null || logo.isEmpty ? null : pw.MemoryImage(logo);
+    } catch (_) {
+      image = null; // a logo that cannot be read never stops the print
+    }
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
+        if (image != null)
+          pw.Center(
+            child: pw.SizedBox(
+              height: 26,
+              child: pw.Image(image, fit: pw.BoxFit.contain),
+            ),
+          ),
         pw.Text(
           name.toUpperCase(),
           textAlign: pw.TextAlign.center,
@@ -298,7 +312,7 @@ abstract final class FeePdf {
                 _kv('Paid', _money(i.paidMinor, i.currency)),
                 _kv(
                   'Balance due',
-                  _money(i.balanceMinor, i.currency),
+                  i.isVoid ? 'Not payable' : _money(i.balanceMinor, i.currency),
                   bold: true,
                 ),
                 if (i.isVoid)
@@ -330,6 +344,7 @@ abstract final class FeePdf {
   static Future<Uint8List> receipt(
     Receipt r, {
     FeeLetterhead? letterhead,
+    Uint8List? logo,
   }) async {
     final head = letterhead ?? FeeLetterhead.named(r.schoolName, r.branchName);
     final doc = pw.Document(title: r.receiptNumber, author: head.schoolName);
@@ -343,6 +358,7 @@ abstract final class FeePdf {
               r.isReversed ? 'RECEIPT (REVERSED)' : 'PAYMENT RECEIPT',
               r.receiptNumber,
               label,
+              logo: logo,
             ),
             _kv('Received from', r.studentName),
             _kv('Admission no.', r.admissionNumber),
@@ -353,6 +369,22 @@ abstract final class FeePdf {
             _kv('Method', r.methodDisplay),
             if ((r.referenceNo ?? '').isNotEmpty)
               _kv('Reference', r.referenceNo!),
+            if ((r.bankName ?? '').isNotEmpty) _kv('Bank', r.bankName!),
+            if ((r.chequeDateKey ?? '').isNotEmpty)
+              _kv('Cheque date', FeeDates.display(r.chequeDateKey!)),
+            // FEE-01-OBS-03: what this payment covers, fee head by fee head.
+            if (r.covers.isNotEmpty) ...[
+              pw.SizedBox(height: 3),
+              pw.Text(
+                'For',
+                style: pw.TextStyle(
+                  fontSize: 8,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+              ),
+              for (final c in r.covers)
+                _kv('  ${c.name}', _money(c.amountMinor, r.currency)),
+            ],
             pw.SizedBox(height: 4),
             pw.Container(
               padding: const pw.EdgeInsets.symmetric(
@@ -366,11 +398,18 @@ abstract final class FeePdf {
                 bold: true,
               ),
             ),
+            pw.Text(
+              r.amountInWords,
+              style: pw.TextStyle(
+                fontSize: 7.5,
+                fontStyle: pw.FontStyle.italic,
+              ),
+            ),
             _kv(
               'Balance after payment',
               _money(r.balanceAfterMinor, r.currency),
             ),
-            _kv('Collected by', r.collectorName),
+            _kv('Collected by', r.collectorLabel),
             if (r.isReversed)
               pw.Padding(
                 padding: const pw.EdgeInsets.only(top: 4),

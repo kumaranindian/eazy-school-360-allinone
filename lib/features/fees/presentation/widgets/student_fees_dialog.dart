@@ -7,11 +7,14 @@ import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/permissions/permission.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../shared/loading/async_value_widget.dart';
+import '../../domain/fee_dates.dart';
 import '../../domain/fee_enums.dart';
+import '../../domain/student_fee_assignment.dart';
 import '../../domain/fee_planners.dart';
 import '../../domain/fee_structure.dart';
 import '../../domain/money.dart';
 import '../providers/fee_providers.dart';
+import 'fee_assignment_dialogs.dart';
 import 'fee_scope.dart';
 
 /// One student's fee heads for the year: what is assigned (with any approved
@@ -50,6 +53,59 @@ class _StudentFeesDialogState extends ConsumerState<StudentFeesDialog> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// FEE-01-DEF-02: asks for a confirmation and a reason first.
+  Future<void> _toggle(StudentFeeAssignment a) async {
+    final reason = await askFeeStatusReason(
+      context,
+      assignment: a,
+      studentName: widget.student.name,
+    );
+    if (reason == null || !mounted) return;
+    await _run(
+      () => ref
+          .read(feeConfigRepositoryProvider)
+          .setAssignmentActive(
+            a,
+            !a.isActive,
+            reason: reason,
+            actorId: widget.fee.userId,
+          ),
+      a.isActive ? 'Fee cancelled for this student.' : 'Fee re-activated.',
+    );
+    ref.invalidate(studentAssignmentsProvider);
+  }
+
+  /// FEE-01-DEF-01: a concession on an assigned fee, for future invoices.
+  Future<void> _editConcession(StudentFeeAssignment a) async {
+    final structure = widget.structures
+        .where((s) => s.structureId == a.structureId)
+        .firstOrNull;
+    final input = await showConcessionDialog(
+      context,
+      assignment: a,
+      feeAmountMinor: structure?.amountMinor ?? 0,
+      currency: widget.fee.currency,
+      approverName: widget.fee.tenant.user.name,
+    );
+    if (input == null || !mounted) return;
+    await _run(
+      () => ref
+          .read(feeConfigRepositoryProvider)
+          .setConcession(
+            a,
+            type: input.type,
+            value: input.value,
+            reason: input.reason,
+            approvedByName: input.approvedByName,
+            effectiveFromKey: input.effectiveFromKey,
+            actorId: widget.fee.userId,
+          ),
+      'Concession saved. It applies to invoices from '
+      '${FeeDates.display(input.effectiveFromKey)}.',
+    );
+    ref.invalidate(studentAssignmentsProvider);
   }
 
   int? _concessionValue() {
@@ -127,27 +183,40 @@ class _StudentFeesDialogState extends ConsumerState<StudentFeesDialog> {
                             ),
                     ),
                     subtitle: Text(
-                      a.hasConcession
-                          ? 'Concession: ${a.concessionType == ConcessionType.percent ? '${(a.concessionValue / 100).toStringAsFixed(2)}%' : Money.format(a.concessionValue, currency: fee.currency)} — ${a.concessionReason ?? ''}'
-                          : (a.isActive ? 'Active' : 'Cancelled'),
+                      [
+                        a.hasConcession
+                            ? 'Concession: ${a.concessionType == ConcessionType.percent ? '${(a.concessionValue / 100).toStringAsFixed(2)}%' : Money.format(a.concessionValue, currency: fee.currency)} — ${a.concessionReason ?? ''}'
+                                  '${a.concessionEffectiveFromKey == null ? '' : ' (from ${FeeDates.display(a.concessionEffectiveFromKey!)})'}'
+                            : (a.isActive ? 'Active' : 'Cancelled'),
+                        if (!a.isActive && (a.statusReason ?? '').isNotEmpty)
+                          'Reason: ${a.statusReason}',
+                      ].join('\n'),
                     ),
-                    trailing: fee.tenant.can(Permission.assignFees)
-                        ? TextButton(
-                            onPressed: _busy
-                                ? null
-                                : () => _run(
-                                    () => ref
-                                        .read(feeConfigRepositoryProvider)
-                                        .setAssignmentActive(
-                                          a,
-                                          !a.isActive,
-                                          actorId: fee.userId,
-                                        ),
-                                    a.isActive
-                                        ? 'Fee cancelled for this student.'
-                                        : 'Fee re-activated.',
+                    trailing:
+                        (canConcede && a.isActive) ||
+                            fee.tenant.can(Permission.assignFees)
+                        ? PopupMenuButton<String>(
+                            key: ValueKey('fee-actions-${a.assignmentId}'),
+                            enabled: !_busy,
+                            tooltip: 'Fee actions',
+                            onSelected: (v) => v == 'concession'
+                                ? _editConcession(a)
+                                : _toggle(a),
+                            itemBuilder: (_) => [
+                              // FEE-01-DEF-01: on a fee the student has.
+                              if (canConcede && a.isActive)
+                                const PopupMenuItem(
+                                  value: 'concession',
+                                  child: Text('Add / change concession'),
+                                ),
+                              if (fee.tenant.can(Permission.assignFees))
+                                PopupMenuItem(
+                                  value: 'status',
+                                  child: Text(
+                                    a.isActive ? 'Cancel' : 'Re-activate',
                                   ),
-                            child: Text(a.isActive ? 'Cancel' : 'Re-activate'),
+                                ),
+                            ],
                           )
                         : null,
                   ),

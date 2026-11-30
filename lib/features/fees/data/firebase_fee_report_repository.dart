@@ -89,7 +89,23 @@ class FirebaseFeeReportRepository implements FeeReportRepository {
           .count()
           .get();
 
+      // FEE-01-OBS-04: never stops the dashboard if it cannot be read.
+      var chequeCount = 0;
+      var chequeMinor = 0;
+      try {
+        final cheques = await _paths(schoolId, branchId).payments
+            .where('academicYearId', isEqualTo: academicYearId)
+            .where(FirestoreFields.status, isEqualTo: 'ACTIVE')
+            .where('chequeStatus', isEqualTo: 'RECEIVED')
+            .aggregate(count(), sum('amountMinor'))
+            .get();
+        chequeCount = cheques.count ?? 0;
+        chequeMinor = _sum(cheques, 'amountMinor');
+      } catch (_) {}
+
       return FeeSummary(
+        unclearedChequeCount: chequeCount,
+        unclearedChequeMinor: chequeMinor,
         invoiceCount: totals.count ?? 0,
         grossMinor: _sum(totals, 'subtotalMinor'),
         discountMinor: _sum(totals, 'discountMinor'),

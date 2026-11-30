@@ -34,6 +34,16 @@ class AcademicYearsPage extends ConsumerWidget {
     List<SchoolAcademicYear> registry, {
     bool registryLoaded = true,
   }) async {
+    // SET-01-OBS-01: an empty list while loading must not read as "none
+    // exist" or "all open": wait for the school's years first.
+    if (!registryLoaded) {
+      try {
+        registry = await ref.read(schoolYearsProvider(schoolId).future);
+      } catch (_) {
+        registry = const [];
+      }
+      if (!context.mounted) return;
+    }
     final openable = SchoolYearRules.openableIn(registry, [
       for (final y in years) y.academicYearId,
     ]);
@@ -44,7 +54,8 @@ class AcademicYearsPage extends ConsumerWidget {
         branchId: branchId,
         userId: userId,
         openable: openable,
-        noSchoolYears: registryLoaded && registry.isEmpty,
+        noSchoolYears: registry.isEmpty,
+        allArchived: registry.isNotEmpty && !registry.any((y) => y.isOpenable),
       ),
     );
     if (opened == true && context.mounted) {

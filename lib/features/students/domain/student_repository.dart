@@ -92,6 +92,7 @@ abstract class StudentRepository {
     required String classId,
     required String sectionId,
     String? rollNumber,
+    String? ageOverrideReason,
     required String createdBy,
   });
 
@@ -118,22 +119,32 @@ abstract class StudentRepository {
     required String updatedBy,
   });
 
-  Future<void> changeStudentStatus({
+  /// A status change through the `changeStudentStatus` callable
+  /// (STU-01-DEF-06). Leaving (Left / Withdrawn / Passed out) needs a
+  /// [reasonCode] (+ [notes] for "Other") and closes the open placements on
+  /// [effectiveDate]; Re-admit ([StudentStatus.active] from a leaving status)
+  /// needs a free-text [reason] and a [placement]. [dryRun] only reports the
+  /// unpaid invoices.
+  Future<StudentStatusResult> changeStudentStatus({
     required String schoolId,
     required String branchId,
     required String studentId,
     required StudentStatus status,
     required DateTime effectiveDate,
+    String? reasonCode,
     String? reason,
     String? notes,
+    ReadmitPlacement? placement,
+    bool dryRun = false,
     required String updatedBy,
   });
 
-  /// A placement change (brief §19): closes the current active academic
-  /// record as [closeOldRecordAs], creates a new active one for the new
-  /// placement, and updates the student's current-placement cache — one
-  /// atomic batch, the old record is never overwritten.
-  Future<void> transferStudent({
+  /// A placement change (brief §19) through the `transferStudentPlacement`
+  /// callable (STU-01-DEF-05): never to the current section; closes the
+  /// current record as [closeOldRecordAs] on [effectiveDate] and opens a new
+  /// one with a roll number unique in the new section (the next free one when
+  /// [newRollNumber] is empty) — one transaction, history is kept.
+  Future<PlacementMoveResult> transferStudent({
     required String schoolId,
     required String branchId,
     required String studentId,
@@ -142,6 +153,8 @@ abstract class StudentRepository {
     required String newSectionId,
     String? newRollNumber,
     required AcademicRecordStatus closeOldRecordAs,
+    required DateTime effectiveDate,
+    required String reason,
     required String updatedBy,
   });
 
@@ -222,4 +235,66 @@ abstract class StudentRepository {
     ParentStudentLink link, {
     required String updatedBy,
   });
+}
+
+/// Where a re-admitted student is placed.
+class ReadmitPlacement {
+  final String academicYearId;
+  final String classId;
+  final String sectionId;
+  final String? rollNumber;
+  const ReadmitPlacement({
+    required this.academicYearId,
+    required this.classId,
+    required this.sectionId,
+    this.rollNumber,
+  });
+}
+
+/// What [StudentRepository.changeStudentStatus] reports back.
+class StudentStatusResult {
+  /// Open invoices (a warning; the change is never blocked by them).
+  final int unpaidInvoices;
+  final int unpaidMinor;
+  final String? currency;
+
+  /// The roll number given on Re-admit.
+  final String? rollNumber;
+  const StudentStatusResult({
+    this.unpaidInvoices = 0,
+    this.unpaidMinor = 0,
+    this.currency,
+    this.rollNumber,
+  });
+
+  factory StudentStatusResult.fromMap(Map<String, dynamic> m) {
+    final unpaid = (m['unpaidInvoices'] as Map?) ?? const {};
+    return StudentStatusResult(
+      unpaidInvoices: (unpaid['count'] as num?)?.toInt() ?? 0,
+      unpaidMinor: (unpaid['balanceMinor'] as num?)?.toInt() ?? 0,
+      currency: unpaid['currency'] as String?,
+      rollNumber: m['rollNumber'] as String?,
+    );
+  }
+}
+
+/// What [StudentRepository.transferStudent] reports back.
+class PlacementMoveResult {
+  final String rollNumber;
+
+  /// True when the server chose the next free roll number.
+  final bool rollAssigned;
+  final String placement;
+  const PlacementMoveResult({
+    required this.rollNumber,
+    this.rollAssigned = false,
+    this.placement = '',
+  });
+
+  factory PlacementMoveResult.fromMap(Map<String, dynamic> m) =>
+      PlacementMoveResult(
+        rollNumber: m['rollNumber'] as String? ?? '',
+        rollAssigned: m['rollAssigned'] == true,
+        placement: m['placement'] as String? ?? '',
+      );
 }

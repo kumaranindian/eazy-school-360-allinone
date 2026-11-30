@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/config/functions_region.dart';
+import '../../../../core/errors/setup_callable.dart';
 
 /// True once the person has been let past the "change your initial password"
 /// screen without changing it — only done for sign-ins that do not use a
@@ -17,13 +18,22 @@ final initialPasswordGateDismissedProvider =
       InitialPasswordGateDismissed.new,
     );
 
-/// Calls the `changeInitialPassword` function. The new password is sent over
-/// the callable and nowhere else; the server checks the policy and that the
-/// account is actually flagged.
+/// Calls the `changeInitialPassword` function with the temporary and the new
+/// password (sent over the callable and nowhere else). The server checks the
+/// policy, that the account is flagged, that the new one differs from the
+/// temporary one and that the temporary one is right (PAR-01-DEF-02). Its
+/// refusals come back as a ValidationFailure naming `currentPassword` or
+/// `newPassword`.
 final changeInitialPasswordProvider =
-    Provider<Future<void> Function(String newPassword)>((ref) {
-      return (newPassword) async {
-        await appFunctions().httpsCallable('changeInitialPassword').call({
+    Provider<
+      Future<void> Function({
+        required String currentPassword,
+        required String newPassword,
+      })
+    >((ref) {
+      return ({required currentPassword, required newPassword}) async {
+        await callSetup(appFunctions(), 'changeInitialPassword', {
+          'currentPassword': currentPassword,
           'newPassword': newPassword,
         });
       };

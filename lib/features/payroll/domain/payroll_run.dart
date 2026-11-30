@@ -6,6 +6,7 @@
 library;
 
 import 'payroll.dart';
+import 'payroll_preview.dart' show UnmarkedDays, totalDaysFrom;
 
 enum RunStatus {
   draft('DRAFT', 'Draft'),
@@ -38,7 +39,15 @@ class PayrollRun {
   final int netMinor;
   final int unrecoveredDeductionMinor;
   final int workingDays;
+
+  /// What the run did with school days nobody marked (stored when calculated).
+  final UnmarkedDays unmarkedDays;
   final String? approvedByName;
+
+  /// FEE-05-OBS-04: approved by the person who prepared it (single-admin
+  /// school), with their reason.
+  final bool selfApproved;
+  final String? selfApprovalReason;
   final String? paidDate;
   final String? paymentMode;
   final String? paymentReference;
@@ -62,7 +71,10 @@ class PayrollRun {
     this.netMinor = 0,
     this.unrecoveredDeductionMinor = 0,
     this.workingDays = 0,
+    this.unmarkedDays = UnmarkedDays.paid,
     this.approvedByName,
+    this.selfApproved = false,
+    this.selfApprovalReason,
     this.paidDate,
     this.paymentMode,
     this.paymentReference,
@@ -86,7 +98,10 @@ class PayrollRun {
     unrecoveredDeductionMinor:
         (m['unrecoveredDeductionMinor'] as num?)?.toInt() ?? 0,
     workingDays: (m['workingDays'] as num?)?.toInt() ?? 0,
+    unmarkedDays: UnmarkedDays.fromWire(m['unmarkedDays']),
     approvedByName: m['approvedByName'] as String?,
+    selfApproved: m['selfApproved'] == true,
+    selfApprovalReason: m['selfApprovalReason'] as String?,
     paidDate: m['paidDate'] as String?,
     paymentMode: m['paymentMode'] as String?,
     paymentReference: m['paymentReference'] as String?,
@@ -121,6 +136,9 @@ class PayslipRow {
   final double paidDays;
   final double unpaidDays;
   final int workingDays;
+
+  /// The days pay was counted over (calendar days; school days on older runs).
+  final int totalDays;
   final int grossMinor;
   final int deductionsMinor;
   final int netMinor;
@@ -134,12 +152,13 @@ class PayslipRow {
     required this.paidDays,
     required this.unpaidDays,
     required this.workingDays,
+    int? totalDays,
     required this.grossMinor,
     required this.deductionsMinor,
     required this.netMinor,
     required this.warningCount,
     required this.adjustmentCount,
-  });
+  }) : totalDays = totalDays ?? workingDays;
 
   factory PayslipRow.fromMap(Map<String, dynamic> m) => PayslipRow(
     staffId: (m['staffId'] as String?) ?? '',
@@ -148,6 +167,7 @@ class PayslipRow {
     paidDays: (m['paidDays'] as num?)?.toDouble() ?? 0,
     unpaidDays: (m['unpaidDays'] as num?)?.toDouble() ?? 0,
     workingDays: (m['workingDays'] as num?)?.toInt() ?? 0,
+    totalDays: totalDaysFrom(m),
     grossMinor: (m['grossMinor'] as num?)?.toInt() ?? 0,
     deductionsMinor: (m['deductionsMinor'] as num?)?.toInt() ?? 0,
     netMinor: (m['netMinor'] as num?)?.toInt() ?? 0,
@@ -165,6 +185,9 @@ class PayrollRunDetail {
   final bool canPay;
   final bool allowSelfApproval;
 
+  /// FEE-05-DEF-03: the caller created, recalculated or adjusted this run.
+  final bool preparedByMe;
+
   const PayrollRunDetail({
     required this.run,
     required this.payslips,
@@ -173,6 +196,7 @@ class PayrollRunDetail {
     required this.canApprove,
     required this.canPay,
     required this.allowSelfApproval,
+    this.preparedByMe = false,
   });
 }
 
@@ -211,6 +235,9 @@ class Payslip {
   final int baseGrossMinor;
   final int unrecoveredDeductionMinor;
 
+  /// The calculator's day counts for this person (see PayCalculation.days).
+  final Map<String, num> days;
+
   const Payslip({
     required this.row,
     required this.currency,
@@ -219,6 +246,7 @@ class Payslip {
     required this.warnings,
     required this.baseGrossMinor,
     required this.unrecoveredDeductionMinor,
+    this.days = const {},
   });
 }
 
@@ -286,6 +314,19 @@ abstract final class RunActions {
       d.canApprove &&
       d.run.status == RunStatus.calculated &&
       d.run.payslipCount > 0;
+
+  /// FEE-05-DEF-03: why Approve is shown but disabled, or null.
+  static String? approveBlockedNote(PayrollRunDetail d) =>
+      d.preparedByMe && !d.allowSelfApproval
+      ? 'You prepared this run, so another school administrator must '
+            'approve it. A school with one administrator can allow '
+            'self-approval in Payroll settings.'
+      : null;
+
+  /// FEE-05-OBS-04: the approver prepared it and the school allows it, so
+  /// the review tick and a reason are asked for.
+  static bool needsSelfReview(PayrollRunDetail d) =>
+      d.preparedByMe && d.allowSelfApproval;
 
   static bool canPay(PayrollRunDetail d) =>
       d.canPay && d.run.status == RunStatus.approved;

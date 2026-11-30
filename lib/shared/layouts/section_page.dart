@@ -122,6 +122,13 @@ class SectionPage extends StatelessWidget {
                     if (action != null && wide) ...[
                       const SizedBox(width: AppSpacing.md),
                       FilledButton.icon(
+                        key: const ValueKey('section-primary-action'),
+                        // SET-01-DEF-08: a full 48px-high target of its own
+                        // (web/desktop shrink-wrap buttons to 40 otherwise).
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(64, 48),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
                         onPressed: action.onPressed,
                         icon: Icon(action.icon),
                         label: Text(action.label),

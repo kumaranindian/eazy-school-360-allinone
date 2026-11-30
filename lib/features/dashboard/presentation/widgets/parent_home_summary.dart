@@ -30,7 +30,15 @@ class _FeeNow {
   final int balanceMinor;
   final int overdueMinor;
   final String currency;
-  const _FeeNow(this.balanceMinor, this.overdueMinor, this.currency);
+  final bool nothingBilled;
+  final String? nextDueKey;
+  const _FeeNow(
+    this.balanceMinor,
+    this.overdueMinor,
+    this.currency, {
+    this.nothingBilled = false,
+    this.nextDueKey,
+  });
 }
 
 final _childFeeNowProvider = FutureProvider.autoDispose
@@ -51,6 +59,8 @@ final _childFeeNowProvider = FutureProvider.autoDispose
         summary.overdueMinor,
         invoices.firstOrNull?.currency ??
             ref.read(regionalSettingsProvider).currency,
+        nothingBilled: summary.nothingBilled,
+        nextDueKey: summary.nextDueKey,
       );
     });
 
@@ -426,15 +436,21 @@ class _FeeCard extends StatelessWidget {
     final Widget status = fees.when(
       loading: () => const Text('…'),
       error: (_, _) => const Text('Unavailable'),
-      data: (f) => f.balanceMinor == 0
-          ? const StatusPill('All Paid', icon: Icons.check)
+      // PAR-01-OBS-02: no invoices is not "All paid".
+      data: (f) => f.nothingBilled
+          ? const Text('No fees billed yet', key: ValueKey('fees-none-billed'))
+          : f.balanceMinor == 0
+          ? const StatusPill('All paid', icon: Icons.check)
           : StatusPill(
               Money.format(f.balanceMinor, currency: f.currency),
               color: f.overdueMinor > 0 ? AppColors.error : AppColors.warning,
             ),
     );
-    final overdue = fees.value != null && fees.value!.overdueMinor > 0
-        ? '${Money.format(fees.value!.overdueMinor, currency: fees.value!.currency)} overdue'
+    final f = fees.value;
+    final overdue = f != null && f.overdueMinor > 0
+        ? '${Money.format(f.overdueMinor, currency: f.currency)} overdue'
+        : f != null && f.balanceMinor > 0 && f.nextDueKey != null
+        ? 'Next due ${SchoolTime.formatKey(f.nextDueKey!)}'
         : null;
     return HomePanel(
       accent: context.brandTone(AppColors.gold),

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/errors/app_failure.dart';
+import '../../../academic_setup/presentation/widgets/age_override_dialog.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/regional/regional_providers.dart';
@@ -43,9 +45,26 @@ class ConversionCard extends ConsumerWidget {
       ),
     );
     if (input == null || !context.mounted) return;
-    final r = await ref
+    var attempt = input;
+    var r = await ref
         .read(admissionWriteControllerProvider.notifier)
-        .convertToStudent(key: keyData, input: input);
+        .convertToStudent(key: keyData, input: attempt);
+    // STU-01-DEF-03: outside the class age range, ask for the reason once.
+    final ageErr = ref.read(admissionWriteControllerProvider).error;
+    if (r == null &&
+        context.mounted &&
+        ageErr is ValidationFailure &&
+        ageErr.keys.contains('AGE_OUT_OF_RANGE')) {
+      final reason = await showAgeOverrideDialog(
+        context,
+        warning: ageErr.message,
+      );
+      if (reason == null || !context.mounted) return;
+      attempt = attempt.withAgeOverride(reason);
+      r = await ref
+          .read(admissionWriteControllerProvider.notifier)
+          .convertToStudent(key: keyData, input: attempt);
+    }
     ref.invalidate(enquiryConversionProvider(keyData));
     ref.invalidate(enquiryFeesProvider(keyData));
     if (!context.mounted) return;

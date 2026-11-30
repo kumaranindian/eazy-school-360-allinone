@@ -5,7 +5,9 @@ import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/utils/responsive.dart';
+import '../../../../core/regional/country.dart';
 import '../../../../core/validators/validators.dart';
+import '../../../../shared/forms/server_field_errors.dart';
 import '../../domain/school.dart';
 import '../providers/school_profile_providers.dart';
 import 'school_logo_picker.dart';
@@ -52,7 +54,52 @@ class _SchoolProfileFormState extends ConsumerState<SchoolProfileForm> {
   );
   late final _city = TextEditingController(text: widget.school.city);
   late final _state = TextEditingController(text: widget.school.state);
-  late final _country = TextEditingController(text: widget.school.country);
+
+  /// Read-only: the country is set in Regional settings (SET-01-OBS-05).
+  late final _country = TextEditingController(
+    text:
+        Countries.byCode(widget.school.regional.countryCode)?.name ??
+        widget.school.country,
+  );
+  final _serverErrors = ServerFieldErrors();
+  static const _fields = [
+    'name',
+    'email',
+    'phone',
+    'alternatePhone',
+    'website',
+    'postalCode',
+    'ageCutoffDay',
+  ];
+
+  // STU-01-DEF-03: the admission age cut-off (31 March unless set).
+  late int _cutoffMonth = widget.school.ageCutoffMonth ?? 3;
+  late bool _parentsMessageClassTeachers =
+      widget.school.parentsMessageClassTeachers;
+  late int _cutoffDay = widget.school.ageCutoffDay ?? 31;
+  static const _months = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  String? _cutoffProblem() {
+    final last = DateTime(2024, _cutoffMonth + 1, 0).day;
+    return _cutoffDay > last
+        ? '${_months[_cutoffMonth - 1]} has only $last days.'
+        : _serverErrors['ageCutoffDay'];
+  }
+
+  String get _countryCode => widget.school.regional.countryCode;
   late final _postalCode = TextEditingController(
     text: widget.school.postalCode,
   );
@@ -87,15 +134,20 @@ class _SchoolProfileFormState extends ConsumerState<SchoolProfileForm> {
       shortName: _shortName.text.trim(),
       code: _code.text.trim(),
       email: _email.text.trim(),
-      phone: _phone.text.trim(),
-      alternatePhone: _alternatePhone.text.trim(),
+      phone: Validators.normalizePhone(_phone.text, countryCode: _countryCode),
+      alternatePhone: Validators.normalizePhone(
+        _alternatePhone.text,
+        countryCode: _countryCode,
+      ),
       website: _website.text.trim(),
       addressLine1: _addressLine1.text.trim(),
       addressLine2: _addressLine2.text.trim(),
       city: _city.text.trim(),
       state: _state.text.trim(),
-      country: _country.text.trim(),
       postalCode: _postalCode.text.trim(),
+      ageCutoffMonth: _cutoffMonth,
+      ageCutoffDay: _cutoffDay,
+      parentsMessageClassTeachers: _parentsMessageClassTeachers,
     );
 
     final success = await ref
@@ -108,6 +160,11 @@ class _SchoolProfileFormState extends ConsumerState<SchoolProfileForm> {
       widget.onSaved();
     } else {
       final error = ref.read(schoolProfileWriteControllerProvider).error;
+      if (_serverErrors.apply(error, _fields)) {
+        setState(() {});
+        _formKey.currentState?.validate();
+        return;
+      }
       context.showSnackBar(
         error == null
             ? 'Unable to update school profile. Please try again.'
@@ -121,12 +178,24 @@ class _SchoolProfileFormState extends ConsumerState<SchoolProfileForm> {
     TextEditingController controller,
     String label, {
     String? Function(String?)? validator,
+    String? serverKey,
     int? maxLines,
+    bool readOnly = false,
+    String? helperText,
+    TextInputType? keyboardType,
   }) {
     return TextFormField(
+      key: serverKey == null ? null : ValueKey('profile-$serverKey'),
       controller: controller,
-      decoration: InputDecoration(labelText: label),
-      validator: validator,
+      readOnly: readOnly,
+      keyboardType: keyboardType,
+      decoration: InputDecoration(labelText: label, helperText: helperText),
+      onChanged: serverKey == null
+          ? null
+          : (_) => _serverErrors.clear(serverKey),
+      validator: serverKey == null
+          ? validator
+          : _serverErrors.wrap(serverKey, validator),
       maxLines: maxLines ?? 1,
     );
   }
@@ -164,6 +233,7 @@ class _SchoolProfileFormState extends ConsumerState<SchoolProfileForm> {
                       _field(
                         _name,
                         'School name',
+                        serverKey: 'name',
                         validator: (v) =>
                             Validators.required(v, fieldName: 'School name'),
                       ),
@@ -177,10 +247,36 @@ class _SchoolProfileFormState extends ConsumerState<SchoolProfileForm> {
                   _ResponsiveFieldGrid(
                     columns: columns,
                     children: [
-                      _field(_email, 'Email', validator: Validators.email),
-                      _field(_phone, 'Phone'),
-                      _field(_alternatePhone, 'Alternate phone'),
-                      _field(_website, 'Website'),
+                      _field(
+                        _email,
+                        'Email',
+                        serverKey: 'email',
+                        keyboardType: TextInputType.emailAddress,
+                        validator: Validators.email,
+                      ),
+                      _field(
+                        _phone,
+                        'Phone',
+                        serverKey: 'phone',
+                        keyboardType: TextInputType.phone,
+                        validator: (v) =>
+                            Validators.phone(v, countryCode: _countryCode),
+                      ),
+                      _field(
+                        _alternatePhone,
+                        'Alternate phone',
+                        serverKey: 'alternatePhone',
+                        keyboardType: TextInputType.phone,
+                        validator: (v) =>
+                            Validators.phone(v, countryCode: _countryCode),
+                      ),
+                      _field(
+                        _website,
+                        'Website',
+                        serverKey: 'website',
+                        keyboardType: TextInputType.url,
+                        validator: Validators.website,
+                      ),
                     ],
                   ),
                   const SizedBox(height: AppSpacing.lg),
@@ -193,9 +289,91 @@ class _SchoolProfileFormState extends ConsumerState<SchoolProfileForm> {
                       _field(_addressLine2, 'Address line 2'),
                       _field(_city, 'City'),
                       _field(_state, 'State'),
-                      _field(_country, 'Country'),
-                      _field(_postalCode, 'Postal code'),
+                      _field(
+                        _country,
+                        'Country',
+                        readOnly: true,
+                        helperText: 'Set in Regional settings',
+                      ),
+                      _field(
+                        _postalCode,
+                        _countryCode == 'IN' ? 'PIN code' : 'Postal code',
+                        serverKey: 'postalCode',
+                        keyboardType: TextInputType.number,
+                        validator: (v) =>
+                            Validators.postalCode(v, countryCode: _countryCode),
+                      ),
                     ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text('Admissions', style: context.textStyles.titleSmall),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Ages for the class age ranges are counted on this day of '
+                    "the academic year's start year.",
+                    style: context.textStyles.bodySmall,
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 110,
+                        child: DropdownButtonFormField<int>(
+                          key: const ValueKey('profile-ageCutoffDay'),
+                          value: _cutoffDay,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Cut-off day',
+                            errorMaxLines: 3,
+                          ),
+                          items: [
+                            for (var d = 1; d <= 31; d++)
+                              DropdownMenuItem(value: d, child: Text('$d')),
+                          ],
+                          validator: (_) => _cutoffProblem(),
+                          onChanged: (v) => setState(() {
+                            _cutoffDay = v ?? _cutoffDay;
+                            _serverErrors.clear('ageCutoffDay');
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          key: const ValueKey('profile-ageCutoffMonth'),
+                          value: _cutoffMonth,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Month'),
+                          items: [
+                            for (var m = 1; m <= 12; m++)
+                              DropdownMenuItem(
+                                value: m,
+                                child: Text(_months[m - 1]),
+                              ),
+                          ],
+                          onChanged: (v) => setState(() {
+                            _cutoffMonth = v ?? _cutoffMonth;
+                            _serverErrors.clear('ageCutoffDay');
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text('Messages', style: context.textStyles.titleSmall),
+                  SwitchListTile(
+                    key: const ValueKey('profile-parentsMessageClassTeachers'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Parents can message class teachers'),
+                    subtitle: const Text(
+                      'On: every class teacher accepts messages from the '
+                      'parents of their class unless they switch it off in '
+                      'Messages. Other teachers choose for themselves.',
+                    ),
+                    value: _parentsMessageClassTeachers,
+                    onChanged: (v) =>
+                        setState(() => _parentsMessageClassTeachers = v),
                   ),
                   const SizedBox(height: AppSpacing.lg),
                   Row(

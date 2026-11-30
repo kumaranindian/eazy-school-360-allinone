@@ -61,15 +61,19 @@ class DateFormField extends FormField<DateTime> {
     required DateTime lastDate,
     DateTime? initialPickerDate,
     bool required = true,
+    String? Function(DateTime value)? validator,
   }) : super(
          initialValue: value,
-         validator: (v) => required && v == null ? '$label is required.' : null,
+         validator: (v) => v == null
+             ? (required ? '$label is required.' : null)
+             : validator?.call(v),
          builder: (state) {
            final context = state.context;
            return InputDecorator(
              decoration: InputDecoration(
                labelText: label,
                errorText: state.errorText,
+               errorMaxLines: 3,
              ),
              child: InkWell(
                onTap: () async {

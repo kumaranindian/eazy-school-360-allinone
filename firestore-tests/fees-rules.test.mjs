@@ -112,6 +112,10 @@ const statusFor = (payable, waived, paid) => (payable - waived - paid <= 0 ? 'PA
 function collectBatch(db, uid, { paymentId, amount, inv = { payable: 100000, waived: 0, paid: 0 }, rseq = 1, counterExists = false, method = 'CASH', referenceNo = null, overrides = {}, invoiceOverrides = {}, skip = [] }) {
   const balanceBefore = inv.payable - inv.waived - inv.paid;
   const batch = writeBatch(db);
+  // FEE-01-DEF-04: a non-cash reference is reserved for the school, as the app does.
+  if (referenceNo && !['CASH', 'OTHER'].includes(method) && !skip.includes('reference')) {
+    batch.set(doc(db, 'schools', A, 'paymentRefs', `${method}_${referenceNo.trim().toLowerCase()}`), { schoolId: A, branchId: NORTH, paymentId, createdAt: serverTimestamp(), createdBy: uid });
+  }
   const counterRef = ref(db, 'feeCounters', `receipt_${YEAR}`);
   if (!skip.includes('counter')) {
     if (counterExists) batch.update(counterRef, { last: rseq, updatedAt: serverTimestamp(), updatedBy: uid });
@@ -319,10 +323,11 @@ test('Assignments: finance assigns; one per student+fee head; structure must be 
   await assertFails(setDoc(ref(fin, 'studentFeeAssignments', `stu-2__${structureId('OLD')}`), assignmentDoc({ studentId: 'stu-2', structure: structureId('OLD'), uid: 'fee-fin-north' }))); // inactive
   await assertFails(setDoc(ref(fin, 'studentFeeAssignments', `stu-2__${structureId('NEXT', 'y2')}`), assignmentDoc({ studentId: 'stu-2', structure: structureId('NEXT', 'y2'), uid: 'fee-fin-north' }))); // other year
   await assertFails(setDoc(ref(fin, 'studentFeeAssignments', `stu-2__${structureId('GHOST')}`), assignmentDoc({ studentId: 'stu-2', structure: structureId('GHOST'), uid: 'fee-fin-north' })));
-  // cancel / re-activate
+  // cancel / re-activate: only the setFeeAssignmentStatus callable (reason,
+  // audit, never with an unpaid invoice; FEE-01-DEF-02)
   const meta = { updatedAt: serverTimestamp(), updatedBy: 'fee-fin-north' };
-  await assertSucceeds(updateDoc(ref(fin, 'studentFeeAssignments', id), { status: 'CANCELLED', ...meta }));
-  await assertSucceeds(updateDoc(ref(fin, 'studentFeeAssignments', id), { status: 'ACTIVE', ...meta }));
+  await assertFails(updateDoc(ref(fin, 'studentFeeAssignments', id), { status: 'CANCELLED', ...meta }));
+  await assertFails(updateDoc(ref(asUser('fee-admin'), 'studentFeeAssignments', id), { concessionType: 'PERCENT', concessionValue: 1000, concessionReason: 'Sibling', concessionApprovedBy: 'fee-admin', updatedAt: serverTimestamp(), updatedBy: 'fee-admin' }));
   await assertFails(updateDoc(ref(fin, 'studentFeeAssignments', id), { studentId: 'stu-2', ...meta }));
   await assertFails(deleteDoc(ref(fin, 'studentFeeAssignments', id)));
 });
@@ -768,4 +773,38 @@ test('A payment cannot exceed the balance even if the invoice update is withheld
   b.set(ref(fin, 'payments', 'over'), paymentDoc({ paymentId: 'over', amount: 20000, balanceBefore: 10000, uid: 'fee-fin-north' }));
   b.update(ref(fin, 'invoices', invId()), { lastEventType: 'PAYMENT', lastEventId: 'over', updatedAt: serverTimestamp(), updatedBy: 'fee-fin-north' });
   await assertFails(b.commit());
+});
+
+// ------------------------------------------------- FEE-01-DEF-04 reused reference
+
+test('FEE-01-DEF-04: a reference already on an active payment needs a note; a reversed one is free again', async () => {
+  await seedWorld();
+  const fin = asUser('fee-fin-north');
+  const inv1 = { payable: 100000, waived: 0, paid: 0 };
+  await assertSucceeds(collectBatch(fin, 'fee-fin-north', { paymentId: 'r1', amount: 1000, inv: inv1, method: 'UPI', referenceNo: 'QA123456' }).commit());
+  const inv2 = { payable: 100000, waived: 0, paid: 1000 };
+  // The same UTR again: the reservation is held, so neither claiming it nor
+  // skipping it works...
+  await assertFails(collectBatch(fin, 'fee-fin-north', { paymentId: 'r2', amount: 1000, inv: inv2, method: 'UPI', referenceNo: 'QA123456' }).commit());
+  await assertFails(collectBatch(fin, 'fee-fin-north', { paymentId: 'r2', amount: 1000, inv: inv2, method: 'UPI', referenceNo: 'QA123456', skip: ['reference'], rseq: 2, counterExists: true }).commit());
+  // ...unless the person says why (recorded on the payment).
+  await assertSucceeds(collectBatch(fin, 'fee-fin-north', { paymentId: 'r2', amount: 1000, inv: inv2, method: 'UPI', referenceNo: 'QA123456', skip: ['reference'], rseq: 2, counterExists: true, overrides: { referenceNote: 'Parent paid twice with one UTR, bank confirmed' } }).commit());
+});
+
+test('FEE-01-OBS-04: a cheque starts as Received; the app cannot record it as already cleared', async () => {
+  await seedWorld();
+  const fin = asUser('fee-fin-north');
+  await assertFails(collectBatch(fin, 'fee-fin-north', { paymentId: 'cq1', amount: 1000, method: 'CHEQUE', referenceNo: '000111', overrides: { chequeStatus: 'CLEARED', bankName: 'SBI', chequeDateKey: '2026-11-28' } }).commit());
+  await assertSucceeds(collectBatch(fin, 'fee-fin-north', { paymentId: 'cq1', amount: 1000, method: 'CHEQUE', referenceNo: '000111', overrides: { chequeStatus: 'RECEIVED', bankName: 'SBI', chequeDateKey: '2026-11-28' } }).commit());
+});
+
+test('FEE-01-OBS-01: a late fee on a fee structure is flat or per day, positive, with a grace period', async () => {
+  await seedWorld();
+  const admin = asUser('fee-admin');
+  const late = (lateFee, code) => setDoc(ref(admin, 'feeStructures', structureId(code)), { ...structureDoc({ code, uid: 'fee-admin' }), lateFee });
+  await assertSucceeds(late({ kind: 'PER_DAY', amountMinor: 1000, graceDays: 5, maxMinor: 50000 }, 'LATE1'));
+  await assertSucceeds(late({ kind: 'FLAT', amountMinor: 10000, graceDays: 0, maxMinor: null }, 'LATE2'));
+  await assertFails(late({ kind: 'WEEKLY', amountMinor: 1000, graceDays: 0 }, 'LATE3'));
+  await assertFails(late({ kind: 'FLAT', amountMinor: 0, graceDays: 0 }, 'LATE4'));
+  await assertFails(late({ kind: 'FLAT', amountMinor: 1000, graceDays: 400 }, 'LATE5'));
 });

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/routing/app_router.dart';
 import '../../../core/routing/app_routes.dart';
+import '../../../core/tenant/tenant_context_provider.dart';
 import '../../notifications/presentation/providers/push_providers.dart';
 import 'providers/auth_providers.dart';
 
@@ -42,6 +43,17 @@ Future<void> signOutWithCleanup(
       // unregisterPushDevice logs its own failures.
     }
     await ref.read(authRepositoryProvider).signOut();
+    // PAR-01-OBS-01: nothing of this user stays in memory for the next one
+    // (the profile, school and sign-in state are read again).
+    for (final p in [
+      tenantContextProvider,
+      signInControllerProvider,
+      googleSignInControllerProvider,
+    ]) {
+      try {
+        ref.invalidate(p);
+      } catch (_) {}
+    }
     try {
       ref.read(appRouterProvider).go(AppRoutes.login);
     } catch (_) {

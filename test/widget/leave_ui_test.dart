@@ -1097,7 +1097,7 @@ void main() {
       await w.go(tester, '/my-leave');
       expect(find.text('Casual leave'), findsWidgets);
       expect(find.text('9 days'), findsOneWidget); // 24 - 6 units = 18 units
-      expect(find.text('available'), findsOneWidget);
+      expect(find.text('of 12 days available'), findsOneWidget);
       expect(find.textContaining('Granted 12'), findsOneWidget);
     });
 
@@ -1410,6 +1410,80 @@ void main() {
       );
       await w.go(tester, '/my-leave/notifications');
       expect(find.text('No notifications yet.'), findsOneWidget);
+    });
+  });
+
+  group('batch 4 (LV-01)', () {
+    testWidgets(
+      'LV-01-OBS-01: a staff member with no leave yet sees the policy entitlement',
+      (tester) async {
+        final w = await _pump(
+          tester,
+          role: UserRole.teacher,
+          staffRecord: true,
+        );
+        await w.go(tester, '/my-leave');
+        expect(find.text('Casual leave'), findsWidgets);
+        expect(find.text('12 days'), findsOneWidget);
+        expect(find.text('of 12 days available'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'LV-01-OBS-02: the approver sees the balance before, this request and after, and overlaps',
+      (tester) async {
+        final a = fakeLeave(
+          kind: LeaveKind.staff,
+          subjectId: 's9',
+          subjectName: 'Priya Iyer',
+          applicant: 'u-priya',
+          typeId: 'STAFF__cl',
+          typeName: 'Casual leave',
+          pay: LeavePayType.paid,
+          units: 2,
+          balanceId: LeaveBalance.idFor('s9', 'STAFF__cl', 'y1'),
+        );
+        final w = await _pump(
+          tester,
+          role: UserRole.branchAdmin,
+          apps: FakeLeaveApplicationRepository(applications: [a]),
+          calendar: FakeLeaveCalendarRepository(
+            entries: [
+              LeaveCalendarEntry(
+                applicationId: 'lv-other',
+                schoolId: 'school-1',
+                branchId: 'main',
+                kind: LeaveKind.staff,
+                subjectId: 's10',
+                subjectName: 'Ravi Menon',
+                startDateKey: a.startDateKey,
+                endDateKey: a.startDateKey,
+                countedDateKeys: [a.startDateKey],
+              ),
+            ],
+          ),
+        );
+        await w.go(tester, '/leave/applications/lv-1');
+        expect(
+          find.text('Available before: 12 · This request: 1 · After: 11'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Ravi Menon'), findsOneWidget);
+        expect(find.textContaining('Casual leave (Paid)'), findsOneWidget);
+      },
+    );
+
+    testWidgets('LV-01 remark: student leave shows no pay label', (
+      tester,
+    ) async {
+      final w = await _pump(
+        tester,
+        role: UserRole.branchAdmin,
+        apps: FakeLeaveApplicationRepository(applications: [fakeLeave()]),
+      );
+      await w.go(tester, '/leave/applications/lv-1');
+      expect(find.textContaining('Not applicable'), findsNothing);
+      expect(find.text('Sick leave'), findsWidgets);
     });
   });
 }

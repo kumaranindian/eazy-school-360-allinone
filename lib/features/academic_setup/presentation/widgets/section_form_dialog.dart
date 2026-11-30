@@ -6,7 +6,9 @@ import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/validators/validators.dart';
+import '../../domain/class_status_rules.dart';
 import '../../domain/section.dart';
+import 'class_status_flow.dart';
 import '../providers/academic_structure_providers.dart';
 import '../../../../shared/forms/app_form.dart';
 
@@ -18,6 +20,9 @@ class SectionFormDialog extends ConsumerStatefulWidget {
   final String currentUserId;
   final Section? existing;
 
+  /// The class name, for messages such as "Grade 1-A has 3 active students".
+  final String? classLabel;
+
   const SectionFormDialog({
     super.key,
     required this.schoolId,
@@ -26,6 +31,7 @@ class SectionFormDialog extends ConsumerStatefulWidget {
     required this.classId,
     required this.currentUserId,
     this.existing,
+    this.classLabel,
   });
 
   @override
@@ -44,8 +50,42 @@ class _SectionFormDialogState extends ConsumerState<SectionFormDialog> {
 
   bool get _isEditing => widget.existing != null;
 
+  /// Why the section cannot be deactivated (shown under Status).
+  String? _statusError;
+
+  ClassRef get _ref => ClassRef(
+    schoolId: widget.schoolId,
+    branchId: widget.branchId,
+    academicYearId: widget.academicYearId,
+    classId: widget.classId,
+    sectionId: widget.existing!.sectionId,
+  );
+
   Future<void> _submit() async {
+    setState(() => _statusError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    final statusChanged = _isEditing && _status != widget.existing!.status;
+    if (statusChanged && _status == ActivationStatus.inactive) {
+      final label = widget.classLabel == null
+          ? 'Section ${widget.existing!.name}'
+          : '${widget.classLabel}-${widget.existing!.name}';
+      final check = await checkClassDeactivation(
+        context,
+        ref,
+        target: _ref,
+        label: label,
+      );
+      if (!mounted) return;
+      switch (check) {
+        case DeactivationBlocked(:final message):
+          setState(() => _statusError = message);
+          return;
+        case DeactivationCancelled():
+          return;
+        case DeactivationConfirmed():
+          break;
+      }
+    }
 
     final section = Section(
       sectionId: widget.existing?.sectionId ?? '',
@@ -66,10 +106,16 @@ class _SectionFormDialogState extends ConsumerState<SectionFormDialog> {
         .read(academicStructureWriteControllerProvider.notifier)
         .run(
           () => _isEditing
-              ? repository.updateSection(
-                  section,
-                  updatedBy: widget.currentUserId,
-                )
+              ? repository
+                    .updateSection(section, updatedBy: widget.currentUserId)
+                    .then(
+                      (_) => statusChanged
+                          ? repository.setClassStatus(
+                              _ref,
+                              active: _status == ActivationStatus.active,
+                            )
+                          : null,
+                    )
               : repository
                     .createSection(section, createdBy: widget.currentUserId)
                     .then((_) {}),
@@ -80,6 +126,10 @@ class _SectionFormDialogState extends ConsumerState<SectionFormDialog> {
       Navigator.of(context).pop(true);
     } else {
       final error = ref.read(academicStructureWriteControllerProvider).error;
+      if (statusChanged && error != null) {
+        setState(() => _statusError = userMessageFor(error));
+        return;
+      }
       context.showSnackBar(
         error == null ? 'Unable to save the section.' : userMessageFor(error),
         isError: true,
@@ -137,7 +187,12 @@ class _SectionFormDialogState extends ConsumerState<SectionFormDialog> {
             DropdownButtonFormField<ActivationStatus>(
               isExpanded: true,
               value: _status,
-              decoration: const InputDecoration(labelText: 'Status'),
+              key: const ValueKey('section-status'),
+              decoration: InputDecoration(
+                labelText: 'Status',
+                errorText: _statusError,
+                errorMaxLines: 6,
+              ),
               items: const [
                 DropdownMenuItem(
                   value: ActivationStatus.active,
@@ -148,7 +203,10 @@ class _SectionFormDialogState extends ConsumerState<SectionFormDialog> {
                   child: Text('Inactive'),
                 ),
               ],
-              onChanged: (value) => setState(() => _status = value ?? _status),
+              onChanged: (value) => setState(() {
+                _status = value ?? _status;
+                _statusError = null;
+              }),
             ),
           ],
           const SizedBox(height: AppSpacing.lg),

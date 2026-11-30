@@ -60,6 +60,7 @@ class SchoolYearsPage extends ConsumerWidget {
                   schoolId: schoolId,
                   userId: tenant.user.userId,
                   existingNames: names,
+                  existing: years.value ?? const [],
                 ),
               );
               if (saved == true && context.mounted) {
@@ -132,6 +133,33 @@ class _YearCard extends ConsumerWidget {
     }
 
     Future<void> toggleArchive() async {
+      // SET-01-OBS-05: archiving is explained and confirmed first.
+      if (year.isOpenable) {
+        final sure = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text('Archive ${year.name}?'),
+            content: const Text(
+              'An archived year becomes read-only: it is hidden from year '
+              'pickers and can no longer be opened in a branch. Branches '
+              'keep their classes, students and records for it. You can '
+              'restore it later if its dates do not overlap another year.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const ValueKey('confirm-archive-year'),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Archive'),
+              ),
+            ],
+          ),
+        );
+        if (sure != true) return;
+      }
       try {
         await ref
             .read(schoolYearRepositoryProvider)
@@ -141,6 +169,13 @@ class _YearCard extends ConsumerWidget {
               archived: year.isOpenable,
               updatedBy: userId,
             );
+        if (context.mounted) {
+          context.showSnackBar(
+            year.isOpenable
+                ? '${year.name} archived.'
+                : '${year.name} restored.',
+          );
+        }
       } catch (e) {
         if (context.mounted) {
           context.showSnackBar(userMessageFor(e), isError: true);

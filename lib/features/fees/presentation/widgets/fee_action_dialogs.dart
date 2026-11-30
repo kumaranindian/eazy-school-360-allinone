@@ -7,6 +7,7 @@ import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../domain/fee_dates.dart';
 import '../../domain/fee_enums.dart';
+import '../../domain/fee_extras.dart';
 import '../../domain/fee_repositories.dart';
 import '../../domain/invoice.dart';
 import '../../domain/money.dart';
@@ -58,6 +59,9 @@ class CollectPaymentDialog extends ConsumerStatefulWidget {
   final String collectorName;
   final Invoice invoice;
 
+  /// Shown as "Name (Role)" on the receipt.
+  final String? collectorRole;
+
   const CollectPaymentDialog({
     super.key,
     required this.schoolId,
@@ -65,6 +69,7 @@ class CollectPaymentDialog extends ConsumerStatefulWidget {
     required this.collectorId,
     required this.collectorName,
     required this.invoice,
+    this.collectorRole,
   });
 
   @override
@@ -84,6 +89,12 @@ class _CollectPaymentDialogState extends ConsumerState<CollectPaymentDialog> {
   final _reference = TextEditingController();
   final _methodLabel = TextEditingController();
   final _notes = TextEditingController();
+  // FEE-01-OBS-04: cheque details.
+  final _bankName = TextEditingController();
+  DateTime? _chequeDate;
+
+  /// FEE-01-DEF-04: why a reference already on another payment is reused.
+  String? _referenceNote;
   PaymentMethod _method = PaymentMethod.cash;
   late String _dateKey = FeeDates.todayKey();
   bool _busy = false;
@@ -117,6 +128,7 @@ class _CollectPaymentDialogState extends ConsumerState<CollectPaymentDialog> {
     _confirming = true;
     final bool confirmed;
     try {
+      if (!await _referenceAccepted()) return;
       confirmed = await _confirm(amount);
     } finally {
       _confirming = false;
@@ -140,6 +152,13 @@ class _CollectPaymentDialogState extends ConsumerState<CollectPaymentDialog> {
               notes: _notes.text,
               collectorId: widget.collectorId,
               collectorName: widget.collectorName,
+              collectorRole: widget.collectorRole,
+              referenceNote: _referenceNote,
+              bankName: _method == PaymentMethod.cheque ? _bankName.text : null,
+              chequeDateKey:
+                  _method == PaymentMethod.cheque && _chequeDate != null
+                  ? FeeDates.todayKey(_chequeDate)
+                  : null,
               // Receipt numbering follows the INVOICE's academic year, not
               // whichever year the screen happens to be showing.
               info: InvoiceSchoolInfo(
@@ -161,6 +180,41 @@ class _CollectPaymentDialogState extends ConsumerState<CollectPaymentDialog> {
         context.showSnackBar(userMessageFor(error), isError: true);
       }
     }
+  }
+
+  /// FEE-01-DEF-04: "QA123456 is already on RCT-2026-000001 (₹1,000,
+  /// 28/11/2026). Record anyway?" - going on needs a note.
+  Future<bool> _referenceAccepted() async {
+    _referenceNote = null;
+    final reference = _reference.text.trim();
+    if (reference.isEmpty || !PaymentReference.isChecked(_method.wireValue)) {
+      return true;
+    }
+    final used = await ref
+        .read(paymentRepositoryProvider)
+        .findReferenceUse(
+          schoolId: widget.schoolId,
+          methodWire: _method.wireValue,
+          referenceNo: reference,
+        );
+    if (used == null || !mounted) return used == null;
+    final note = await showDialog<String>(
+      context: context,
+      builder: (_) => _DuplicateReferenceDialog(
+        warning: PaymentReference.duplicateWarning(
+          referenceNo: reference,
+          receiptNumber: used.receiptNumber,
+          amount: Money.format(
+            used.amountMinor,
+            currency: widget.invoice.currency,
+          ),
+          date: FeeDates.display(used.paymentDateKey),
+        ),
+      ),
+    );
+    if (note == null) return false;
+    _referenceNote = note;
+    return true;
   }
 
   /// Last look before money is recorded; a payment can only be reversed, not
@@ -215,7 +269,7 @@ class _CollectPaymentDialogState extends ConsumerState<CollectPaymentDialog> {
 
   @override
   void dispose() {
-    for (final c in [_amount, _reference, _methodLabel, _notes]) {
+    for (final c in [_amount, _reference, _methodLabel, _notes, _bankName]) {
       c.dispose();
     }
     super.dispose();
@@ -301,6 +355,67 @@ class _CollectPaymentDialogState extends ConsumerState<CollectPaymentDialog> {
               validator: (v) => (v ?? '').trim().length < 3
                   ? 'Enter the reference number.'
                   : null,
+            ),
+          ],
+          if (_method == PaymentMethod.cheque) ...[
+            const SizedBox(height: AppSpacing.sm),
+            TextFormField(
+              key: const ValueKey('cheque-bank'),
+              controller: _bankName,
+              enabled: !_busy,
+              decoration: const InputDecoration(labelText: 'Bank name'),
+              validator: (v) =>
+                  (v ?? '').trim().isEmpty ? 'Enter the bank name.' : null,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            FormField<DateTime>(
+              validator: (_) =>
+                  _chequeDate == null ? 'Choose the cheque date.' : null,
+              builder: (state) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('cheque-date'),
+                    icon: const Icon(Icons.event),
+                    label: Text(
+                      _chequeDate == null
+                          ? 'Cheque date'
+                          : 'Cheque date: ${FeeDates.display(FeeDates.todayKey(_chequeDate))}',
+                    ),
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            final now = SchoolTime.wallNow();
+                            final picked = await showSchoolDatePicker(
+                              context: context,
+                              initialDate: _chequeDate ?? now,
+                              firstDate: DateTime(now.year - 1),
+                              lastDate: DateTime(now.year + 1),
+                            );
+                            if (picked != null) {
+                              setState(() => _chequeDate = picked);
+                              state.didChange(picked);
+                            }
+                          },
+                  ),
+                  if (state.errorText != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        state.errorText!,
+                        style: TextStyle(color: context.colors.error),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'A cheque is recorded as Received; mark it Cleared or Bounced '
+                'from Payments once the bank confirms.',
+                style: context.textStyles.bodySmall,
+              ),
             ),
           ],
           const SizedBox(height: AppSpacing.sm),
@@ -523,3 +638,69 @@ class _ReasonDialogState extends State<ReasonDialog> {
 
 /// Convenience used by tests and pages: whether a payment can still be reversed.
 bool canReverse(Payment payment) => payment.isActive;
+
+/// FEE-01-DEF-04: the reference is already on an active payment. Returns the
+/// note to record with the new one, or null to go back.
+class _DuplicateReferenceDialog extends StatefulWidget {
+  final String warning;
+  const _DuplicateReferenceDialog({required this.warning});
+
+  @override
+  State<_DuplicateReferenceDialog> createState() =>
+      _DuplicateReferenceDialogState();
+}
+
+class _DuplicateReferenceDialogState extends State<_DuplicateReferenceDialog> {
+  final _note = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    key: const ValueKey('duplicate-reference'),
+    title: const Text('Reference already used'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(widget.warning),
+        const SizedBox(height: AppSpacing.md),
+        TextField(
+          key: const ValueKey('duplicate-reference-note'),
+          controller: _note,
+          autofocus: true,
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          decoration: InputDecoration(
+            labelText: 'Note (why it is recorded again)',
+            errorText: _error,
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Go back'),
+      ),
+      FilledButton(
+        key: const ValueKey('duplicate-reference-confirm'),
+        onPressed: () {
+          final n = _note.text.trim();
+          if (n.length < 3) {
+            setState(() => _error = 'Add a note (at least 3 characters).');
+            return;
+          }
+          Navigator.of(context).pop(n);
+        },
+        child: const Text('Record anyway'),
+      ),
+    ],
+  );
+}

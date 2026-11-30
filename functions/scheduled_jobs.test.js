@@ -7,11 +7,11 @@ const { fakeDb } = require('./test_support');
 const ALL = [
   'pushRedrive', 'subscriptionMonitor',
   'feeDueReminders', 'admissionFollowUpReminders', 'processDeletionRequests',
-  'expireDeletionRequests', 'admissionDocumentCleanup', 'expenseReceiptCleanup', 'platformStatsRollup', 'auditRetention',
+  'expireDeletionRequests', 'admissionDocumentCleanup', 'expenseReceiptCleanup', 'platformStatsRollup', 'auditRetention', 'applyLateFees', 'initialiseLeaveBalances',
 ];
 const TICK = ['pushRedrive', 'subscriptionMonitor'];
 const HOURLY = ['admissionFollowUpReminders', 'feeDueReminders', 'processDeletionRequests'];
-const DAILY = ['admissionDocumentCleanup', 'auditRetention', 'expenseReceiptCleanup', 'expireDeletionRequests', 'platformStatsRollup'];
+const DAILY = ['admissionDocumentCleanup', 'applyLateFees', 'auditRetention', 'expenseReceiptCleanup', 'expireDeletionRequests', 'initialiseLeaveBalances', 'platformStatsRollup'];
 
 // Every job records its calls; [fail] names jobs that throw.
 function makeJobs(fail = []) {

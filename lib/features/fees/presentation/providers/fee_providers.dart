@@ -99,6 +99,9 @@ final invoiceWaiversProvider = StreamProvider.autoDispose
 
 final feeSummaryProvider = FutureProvider.autoDispose
     .family<FeeSummary, FeeSummaryKey>((ref, key) {
+      // FEE-01-DEF-05: reloads after any payment, reversal, waiver, void or
+      // billing run (they bump the version), never only on Refresh.
+      ref.watch(feeDataVersionProvider);
       return ref
           .watch(feeReportRepositoryProvider)
           .loadSummary(

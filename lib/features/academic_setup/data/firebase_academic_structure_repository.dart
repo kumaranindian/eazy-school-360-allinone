@@ -1,11 +1,15 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
+import '../../../core/config/functions_region.dart';
 import '../../../core/constants/firestore_fields.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/errors/error_mapper.dart';
+import '../../../core/errors/setup_callable.dart';
 import '../domain/academic_structure_repository.dart';
 import '../domain/academic_year.dart';
-import '../domain/academic_year_status.dart';
+import '../domain/school_academic_year.dart';
+import '../domain/class_status_rules.dart';
 import '../domain/class_subject_link.dart';
 import '../domain/school_class.dart';
 import '../domain/section.dart';
@@ -25,8 +29,17 @@ import '../domain/subject.dart';
 class FirebaseAcademicStructureRepository
     implements AcademicStructureRepository {
   final FirebaseFirestore _firestore;
+  final FirebaseFunctions? _functionsOverride;
 
-  FirebaseAcademicStructureRepository(this._firestore);
+  FirebaseAcademicStructureRepository(
+    this._firestore, [
+    FirebaseFunctions? functions,
+  ]) : _functionsOverride = functions;
+
+  /// Year edits and class/section (de)activation are callables
+  /// (functions/school_setup.js): one current year per branch, no
+  /// overlapping years, no deactivating a class that has active students.
+  FirebaseFunctions get _functions => _functionsOverride ?? appFunctions();
 
   CollectionReference<Map<String, dynamic>> _yearsCollection(
     String schoolId,
@@ -146,10 +159,12 @@ class FirebaseAcademicStructureRepository
   Future<void> updateAcademicYear(
     AcademicYear year, {
     required String updatedBy,
+    bool makeCurrent = false,
   }) async {
     try {
-      if (!year.endDate.isAfter(year.startDate)) {
-        throw const ValidationFailure('End date must be after the start date.');
+      final range = SchoolYearRules.rangeProblem(year.startDate, year.endDate);
+      if (range != null) {
+        throw ValidationFailure(range, keys: const ['endDate']);
       }
       final siblings = await _yearsCollection(
         year.schoolId,
@@ -160,18 +175,17 @@ class FirebaseAcademicStructureRepository
         name: year.name,
         excludingId: year.academicYearId,
       );
-      if (year.status == AcademicYearStatus.active) {
-        _assertNoOtherActiveYear(
-          siblings.docs,
-          excludingId: year.academicYearId,
-        );
-      }
-
-      await _yearDoc(
-        year.schoolId,
-        year.branchId,
-        year.academicYearId,
-      ).update(year.toFirestoreUpdate(updatedBy: updatedBy));
+      // The server decides (overlap, one current year) in one transaction.
+      await callSetup(_functions, 'updateAcademicYear', {
+        'schoolId': year.schoolId,
+        'branchId': year.branchId,
+        'academicYearId': year.academicYearId,
+        'name': year.name.trim(),
+        'startDateKey': AcademicDates.key(year.startDate),
+        'endDateKey': AcademicDates.key(year.endDate),
+        'status': year.status.wireValue,
+        if (makeCurrent) 'makeCurrent': true,
+      });
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }
@@ -191,23 +205,6 @@ class FirebaseAcademicStructureRepository
     if (exists) {
       throw ValidationFailure(
         'An academic year named "$name" already exists for this branch.',
-      );
-    }
-  }
-
-  void _assertNoOtherActiveYear(
-    List<QueryDocumentSnapshot<Map<String, dynamic>>> siblings, {
-    required String? excludingId,
-  }) {
-    final hasOtherActive = siblings.any(
-      (d) =>
-          d.id != excludingId &&
-          d.data()[FirestoreFields.status] ==
-              AcademicYearStatus.active.wireValue,
-    );
-    if (hasOtherActive) {
-      throw const ValidationFailure(
-        'Another academic year is already active for this branch. Close it before activating a new one.',
       );
     }
   }
@@ -288,7 +285,11 @@ class FirebaseAcademicStructureRepository
         schoolClass.branchId,
         schoolClass.academicYearId,
         schoolClass.classId,
-      ).update(schoolClass.toFirestoreUpdate(updatedBy: updatedBy));
+      ).update(
+        // Status only through setClassStatus (SET-01-DEF-07).
+        schoolClass.toFirestoreUpdate(updatedBy: updatedBy)
+          ..remove(FirestoreFields.status),
+      );
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }
@@ -433,7 +434,11 @@ class FirebaseAcademicStructureRepository
             section.classId,
           )
           .doc(section.sectionId)
-          .update(section.toFirestoreUpdate(updatedBy: updatedBy));
+          .update(
+            // Status only through setClassStatus (SET-01-DEF-07).
+            section.toFirestoreUpdate(updatedBy: updatedBy)
+              ..remove(FirestoreFields.status),
+          );
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }
@@ -627,6 +632,44 @@ class FirebaseAcademicStructureRepository
         academicYearId,
         classId,
       ).doc(subjectId).delete();
+    } catch (error, stackTrace) {
+      throw mapExceptionToFailure(error, stackTrace);
+    }
+  }
+
+  // ---- Class / section status (SET-01-DEF-07) ---------------------------
+
+  Map<String, dynamic> _classKey(ClassRef c) => {
+    'schoolId': c.schoolId,
+    'branchId': c.branchId,
+    'academicYearId': c.academicYearId,
+    'classId': c.classId,
+    if (c.sectionId != null) 'sectionId': c.sectionId,
+  };
+
+  @override
+  Future<ClassImpact> classDeactivationImpact(ClassRef target) async {
+    try {
+      final out = await callSetup(_functions, 'setClassStatus', {
+        ..._classKey(target),
+        'active': false,
+        'dryRun': true,
+      });
+      return ClassImpact.fromMap(
+        (out['impact'] as Map?)?.cast<String, dynamic>(),
+      );
+    } catch (error, stackTrace) {
+      throw mapExceptionToFailure(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<void> setClassStatus(ClassRef target, {required bool active}) async {
+    try {
+      await callSetup(_functions, 'setClassStatus', {
+        ..._classKey(target),
+        'active': active,
+      });
     } catch (error, stackTrace) {
       throw mapExceptionToFailure(error, stackTrace);
     }

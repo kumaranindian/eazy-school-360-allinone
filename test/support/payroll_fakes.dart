@@ -215,6 +215,9 @@ class FakePayrollRepository implements PayrollRepository {
   bool canApprove = true;
   bool canPay = true;
   bool allowSelf = false;
+
+  /// FEE-05-DEF-03: the caller prepared the run.
+  bool preparedByMe = false;
   final List<String> runCalls = [];
   final List<Map<String, Object?>> runArgs = [];
 
@@ -250,6 +253,7 @@ class FakePayrollRepository implements PayrollRepository {
       canApprove: canApprove,
       canPay: canPay,
       allowSelfApproval: allowSelf,
+      preparedByMe: preparedByMe,
     );
   }
 
@@ -353,9 +357,16 @@ class FakePayrollRepository implements PayrollRepository {
     String period, {
     required bool acknowledgeWarnings,
     int? baseVersion,
+    bool selfReviewed = false,
+    String? reason,
   }) async {
     _maybeFail();
-    _call('approve', {'ack': acknowledgeWarnings, 'baseVersion': baseVersion});
+    _call('approve', {
+      'ack': acknowledgeWarnings,
+      'baseVersion': baseVersion,
+      'selfReviewed': selfReviewed,
+      'reason': reason,
+    });
   }
 
   @override

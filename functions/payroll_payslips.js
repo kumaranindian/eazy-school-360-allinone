@@ -93,8 +93,10 @@ async function getMyPayslip(ctx, uid, token, data) {
         currency: p.currency || run.currency || '',
         paidDate: run.paidDate || null,
         paymentMode: run.paymentMode || null,
-        workingDays: p.workingDays, paidDays: p.paidDays, unpaidDays: p.unpaidDays,
+        workingDays: p.workingDays, totalDays: p.totalDays || p.workingDays, paidDays: p.paidDays, unpaidDays: p.unpaidDays,
         days: p.days || {},
+        // the policy the run was calculated with, so the payslip can say whether unmarked days were paid
+        unmarkedDays: run.unmarkedDays === 'UNPAID' ? 'UNPAID' : 'PAID',
         lines: (p.lines || []).map((l) => ({ name: l.name || '', kind: l.kind, plannedMinor: l.plannedMinor, amountMinor: l.amountMinor })),
         adjustments: (p.adjustments || []).map((a) => ({ label: a.label, kind: a.kind, amountMinor: a.amountMinor })),
         grossMinor: p.grossMinor, deductionsMinor: p.deductionsMinor, netMinor: p.netMinor,

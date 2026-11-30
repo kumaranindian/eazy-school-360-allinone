@@ -74,6 +74,7 @@ const componentView = (id, c) => ({
   calc: c.calc,
   basisComponentId: c.basisComponentId || null,
   percentBp: Number.isInteger(c.percentBp) ? c.percentBp : null,
+  capMinor: Number.isInteger(c.capMinor) ? c.capMinor : null,
   active: c.active !== false,
   system: c.system === true,
 });
@@ -124,6 +125,9 @@ async function savePayComponent(ctx, uid, token, data) {
   const isNew = data.componentId === undefined || data.componentId === null;
   const bp = data.percentBp === undefined || data.percentBp === null ? null : data.percentBp;
   if (bp !== null && (!Number.isSafeInteger(bp) || bp < 1 || bp > math.MAX_BP)) return { error: 'INVALID_ARGUMENT', reason: 'percentBp: between 0.01% and 100% (in hundredths of a percent)' };
+  // FEE-05-OBS-01: a percentage component may be capped (e.g. PF on at most 15,000 of basic)
+  const cap = data.capMinor === undefined || data.capMinor === null ? null : data.capMinor;
+  if (cap !== null && (!Number.isSafeInteger(cap) || cap < 1 || cap > math.MAX_MINOR)) return { error: 'INVALID_ARGUMENT', reason: 'capMinor: a whole amount above 0' };
 
   if (isNew) {
     if (!math.KINDS.includes(data.kind)) return { error: 'INVALID_ARGUMENT', reason: `kind: one of ${math.KINDS.join(', ')}` };
@@ -140,7 +144,8 @@ async function savePayComponent(ctx, uid, token, data) {
     if (same) return { error: 'ALREADY_EXISTS', reason: 'a component with that name already exists' };
     if (all.length >= MAX_COMPONENTS) return { error: 'FAILED_PRECONDITION', reason: `at most ${MAX_COMPONENTS} components` };
     const ref = components(db, schoolId).doc();
-    await ref.set({ schoolId, name, kind: data.kind, calc: data.calc, basisComponentId, percentBp: data.calc === 'PERCENT' ? bp : null, active: data.active !== false, system: false, createdAt: now, createdBy: uid });
+    if (cap !== null && data.calc !== 'PERCENT') return { error: 'INVALID_ARGUMENT', reason: 'capMinor: only a percentage component has a cap' };
+    await ref.set({ schoolId, name, kind: data.kind, calc: data.calc, basisComponentId, percentBp: data.calc === 'PERCENT' ? bp : null, capMinor: data.calc === 'PERCENT' ? cap : null, active: data.active !== false, system: false, createdAt: now, createdBy: uid });
     return { result: { id: ref.id } };
   }
 
@@ -151,7 +156,13 @@ async function savePayComponent(ctx, uid, token, data) {
   if (cur.system && (normalise(name) !== normalise(cur.name) || data.active === false)) return { error: 'FAILED_PRECONDITION', reason: 'a built-in component cannot be renamed or switched off' };
   if (same && same.id !== data.componentId) return { error: 'ALREADY_EXISTS', reason: 'a component with that name already exists' };
   if (bp !== null && cur.calc !== 'PERCENT') return { error: 'INVALID_ARGUMENT', reason: 'percentBp: only a percentage component has one' };
-  await ref.update({ name: cur.system ? cur.name : name, active: data.active === undefined ? cur.active !== false : data.active, percentBp: cur.calc === 'PERCENT' && bp !== null ? bp : cur.percentBp === undefined ? null : cur.percentBp, updatedAt: now, updatedBy: uid });
+  if (cap !== null && cur.calc !== 'PERCENT') return { error: 'INVALID_ARGUMENT', reason: 'capMinor: only a percentage component has a cap' };
+  await ref.update({
+    name: cur.system ? cur.name : name, active: data.active === undefined ? cur.active !== false : data.active,
+    percentBp: cur.calc === 'PERCENT' && bp !== null ? bp : cur.percentBp === undefined ? null : cur.percentBp,
+    ...(data.capMinor !== undefined && cur.calc === 'PERCENT' ? { capMinor: cap } : {}),
+    updatedAt: now, updatedBy: uid,
+  });
   return { result: { id: data.componentId } };
 }
 
@@ -170,6 +181,7 @@ const lineView = (l) => ({
   amountMinor: l.amountMinor,
   percentBp: Number.isInteger(l.percentBp) ? l.percentBp : null,
   basisId: l.basisId || null,
+  capMinor: Number.isInteger(l.capMinor) ? l.capMinor : null,
 });
 const structureView = (id, d) => ({
   id,
@@ -267,6 +279,7 @@ async function saveSalaryStructure(ctx, uid, token, data) {
       amountMinor: c.calc === 'FIXED' ? l.amountMinor : undefined,
       percentBp: c.calc === 'PERCENT' ? (l.percentBp === undefined || l.percentBp === null ? c.percentBp : l.percentBp) : undefined,
       basisId: c.calc === 'PERCENT' ? c.basisComponentId : undefined,
+      capMinor: c.calc === 'PERCENT' && Number.isInteger(c.capMinor) ? c.capMinor : undefined,
     });
   }
   const ev = math.evaluate(lines);

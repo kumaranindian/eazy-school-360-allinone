@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/permissions/permission.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/tenant/tenant_context_provider.dart';
@@ -12,9 +13,10 @@ import '../../../../shared/layouts/section_page.dart';
 import '../../../../shared/loading/async_value_widget.dart';
 import '../../domain/branch.dart';
 import '../../domain/branch_status.dart';
-import '../providers/school_profile_providers.dart';
+import '../../domain/branch_status_rules.dart';
 import '../providers/school_providers.dart';
 import '../widgets/branch_form_dialog.dart';
+import '../widgets/branch_status_dialog.dart';
 
 class BranchesPage extends ConsumerStatefulWidget {
   const BranchesPage({super.key});
@@ -54,15 +56,25 @@ class _BranchesPageState extends ConsumerState<BranchesPage> {
     }
   }
 
-  Future<void> _toggleStatus(Branch branch, String userId) async {
-    final updated = branch.copyWith(
-      status: branch.status == BranchStatus.active
-          ? BranchStatus.inactive
-          : BranchStatus.active,
+  /// SET-01-DEF-03: the last active branch is refused at once; any other
+  /// change is confirmed with what the branch holds and a reason.
+  Future<void> _toggleStatus(Branch branch, List<Branch> all) async {
+    final block = BranchStatusRules.deactivationBlock(branch, all);
+    if (block != null) {
+      context.showSnackBar(block, isError: true);
+      return;
+    }
+    final changed = await showAdaptiveAppDialog<bool>(
+      context: context,
+      builder: (_) => BranchStatusDialog(branch: branch),
     );
-    await ref
-        .read(schoolProfileWriteControllerProvider.notifier)
-        .updateBranch(updated, updatedBy: userId);
+    if (changed == true && mounted) {
+      context.showSnackBar(
+        branch.status == BranchStatus.active
+            ? '${branch.name} deactivated.'
+            : '${branch.name} activated.',
+      );
+    }
   }
 
   @override
@@ -198,10 +210,8 @@ class _BranchesPageState extends ConsumerState<BranchesPage> {
                                           branch.status == BranchStatus.active
                                           ? 'Deactivate'
                                           : 'Activate',
-                                      onPressed: () => _toggleStatus(
-                                        branch,
-                                        tenant.user.userId,
-                                      ),
+                                      onPressed: () =>
+                                          _toggleStatus(branch, allBranches),
                                     ),
                                   ],
                                 )
@@ -234,7 +244,7 @@ class _BranchesPageState extends ConsumerState<BranchesPage> {
                                         existing: branch,
                                       );
                                     } else {
-                                      _toggleStatus(branch, tenant.user.userId);
+                                      _toggleStatus(branch, allBranches);
                                     }
                                   },
                                   itemBuilder: (context) => [

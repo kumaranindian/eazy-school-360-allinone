@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/audit/actor.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/extensions/context_extensions.dart';
 import '../../../../core/permissions/permission.dart';
@@ -18,6 +19,7 @@ import '../../domain/invoice.dart';
 import '../../domain/money.dart';
 import '../../domain/payment.dart';
 import '../providers/fee_providers.dart';
+import '../widgets/cheque_dialog.dart';
 import '../widgets/fee_action_dialogs.dart';
 import '../widgets/fee_print.dart';
 import '../widgets/fee_row_actions.dart';
@@ -330,12 +332,27 @@ class _Detail extends ConsumerWidget {
                   negative: true,
                 ),
                 const Divider(),
-                MoneyRow(
-                  label: 'Balance due',
-                  amountMinor: invoice.balanceMinor,
-                  currency: invoice.currency,
-                  emphasize: true,
-                ),
+                if (invoice.isVoid)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text('Balance due')),
+                        Text(
+                          'Not payable',
+                          key: ValueKey('invoice-not-payable'),
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  MoneyRow(
+                    label: 'Balance due',
+                    amountMinor: invoice.balanceMinor,
+                    currency: invoice.currency,
+                    emphasize: true,
+                  ),
               ],
             ),
           ),
@@ -361,17 +378,55 @@ class _Detail extends ConsumerWidget {
                         '${Money.format(p.amountMinor, currency: invoice.currency)} · ${p.methodDisplay}',
                       ),
                       subtitle: Text(
-                        '${p.receiptNumber} · ${FeeDates.display(p.paymentDateKey)}${(p.referenceNo ?? '').isEmpty ? '' : ' · Ref ${p.referenceNo}'} · ${p.collectorName} · Recorded ${formatInstant(p.createdAt)}',
+                        [
+                          p.receiptNumber,
+                          FeeDates.display(p.paymentDateKey),
+                          if ((p.referenceNo ?? '').isNotEmpty)
+                            'Ref ${p.referenceNo}',
+                          if ((p.bankName ?? '').isNotEmpty) p.bankName!,
+                          // FEE-01-OBS-04
+                          if (p.method == PaymentMethod.cheque)
+                            'Cheque ${_chequeLabel(p.chequeStatus)}',
+                          Actor.label(
+                            p.collectorName,
+                            p.collectorRole,
+                            fallback: '—',
+                          ),
+                          'Recorded ${formatInstant(p.createdAt)}',
+                        ].join(' · '),
                       ),
                       leading: PaymentStatusChip(status: p.status),
                       onTap: () => context.push(
                         '$receiptRoute/${p.paymentId}${parentView ? '?b=${invoice.branchId}' : ''}',
                       ),
                       trailing: canReverse && p.isActive
-                          ? IconButton(
-                              tooltip: 'Reverse or refund',
-                              icon: const Icon(Icons.undo),
-                              onPressed: () => _reverse(context, ref, p),
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (p.isUnclearedCheque)
+                                  PopupMenuButton<bool>(
+                                    key: ValueKey('cheque-${p.paymentId}'),
+                                    tooltip: 'Cheque status',
+                                    icon: const Icon(Icons.fact_check_outlined),
+                                    onSelected: (cleared) =>
+                                        _cheque(context, ref, p, cleared),
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem(
+                                        value: true,
+                                        child: Text('Mark cleared'),
+                                      ),
+                                      PopupMenuItem(
+                                        value: false,
+                                        child: Text('Mark bounced'),
+                                      ),
+                                    ],
+                                  ),
+                                IconButton(
+                                  tooltip: 'Reverse or refund',
+                                  icon: const Icon(Icons.undo),
+                                  onPressed: () => _reverse(context, ref, p),
+                                ),
+                              ],
                             )
                           : null,
                     ),
@@ -382,6 +437,49 @@ class _Detail extends ConsumerWidget {
         ),
       ],
     );
+  }
+
+  static String _chequeLabel(String? status) => switch (status) {
+    'CLEARED' => 'cleared',
+    'BOUNCED' => 'bounced',
+    _ => 'received (not cleared)',
+  };
+
+  /// FEE-01-OBS-04: Cleared (finance) or Bounced (admin; reverses on the
+  /// server and may add a bounce charge). The server checks the role.
+  Future<void> _cheque(
+    BuildContext context,
+    WidgetRef ref,
+    Payment payment,
+    bool cleared,
+  ) async {
+    final outcome = await askChequeOutcome(
+      context,
+      payment: payment,
+      cleared: cleared,
+      currency: invoice.currency,
+    );
+    if (outcome == null || !context.mounted) return;
+    try {
+      await ref
+          .read(paymentRepositoryProvider)
+          .setChequeStatus(
+            payment: payment,
+            cleared: outcome.cleared,
+            note: outcome.note,
+            bounceChargeMinor: outcome.bounceChargeMinor,
+          );
+      if (context.mounted) {
+        notifyFeeDataChanged(context);
+        context.showSnackBar(
+          cleared ? 'Cheque marked cleared.' : 'Cheque marked bounced.',
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        context.showSnackBar(userMessageFor(e), isError: true);
+      }
+    }
   }
 
   Future<void> _reverse(BuildContext context, WidgetRef ref, Payment payment) {

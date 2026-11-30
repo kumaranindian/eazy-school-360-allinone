@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
@@ -6,15 +7,42 @@ import 'package:pdf/widgets.dart' as pw;
 import '../../../fees/domain/fee_letterhead.dart';
 import '../../../fees/presentation/widgets/fee_pdf.dart';
 import '../../domain/payroll_preview.dart';
+import '../../domain/payslip_attendance.dart';
 import '../../domain/payslip_document.dart';
 
-/// The printable payslip: one A4 portrait page on the school's letterhead.
+/// The pictures on a payslip's letterhead: the school's logo (School profile)
+/// on the left and the EazySchool 360 mark on the right. Either may be
+/// missing; the payslip still prints (the school slot then shows the school's
+/// initial, as the app does).
+class PayslipLogos {
+  final Uint8List? schoolLogo;
+  final Uint8List? appLogo;
+
+  const PayslipLogos({this.schoolLogo, this.appLogo});
+
+  /// Only PNG and JPEG can be embedded in the PDF (a WebP logo, a broken
+  /// download or anything else is treated as "no logo").
+  static bool embeddable(Uint8List? b) {
+    if (b == null || b.length < 4) return false;
+    final png = b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47;
+    final jpeg = b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
+    return png || jpeg;
+  }
+}
+
+/// The printable payslip: A4 portrait on the school's letterhead, with the
+/// school logo left, the school details centred and the EazySchool 360 mark
+/// right, an "OFFICIAL" watermark behind the content, and the month's
+/// attendance summary.
 ///
 /// The built-in PDF fonts have no rupee glyph, so amounts are written
 /// "INR 21,000.00" (the same text as invoices and receipts, [FeePdf.money]).
 /// Everything printed comes from the stored payslip; nothing is recomputed.
 abstract final class PayslipPdf {
   static final PdfPageFormat pageFormat = PdfPageFormat.a4;
+
+  static const double _logoSize = 56;
+  static const String watermark = 'OFFICIAL';
 
   static pw.Widget _headerLine(String text, double size, {bool bold = false}) =>
       pw.Text(
@@ -26,21 +54,89 @@ abstract final class PayslipPdf {
         ),
       );
 
-  static pw.Widget _letterhead(FeeLetterhead l, PayslipDocument d) {
+  static pw.ImageProvider? _image(Uint8List? bytes) {
+    if (!PayslipLogos.embeddable(bytes)) return null;
+    try {
+      return pw.MemoryImage(bytes!);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static pw.Widget _logoBox(pw.ImageProvider image) => pw.SizedBox(
+    width: _logoSize,
+    height: _logoSize,
+    child: pw.Image(image, fit: pw.BoxFit.contain),
+  );
+
+  /// The school's initial when it has no (usable) logo, so the slot still
+  /// stands for the school and the product mark is never shown twice.
+  static pw.Widget _initialBadge(String schoolName) {
+    final t = schoolName.trim();
+    final initial = t.isEmpty
+        ? '?'
+        : String.fromCharCode(t.runes.first).toUpperCase();
+    return pw.Container(
+      width: _logoSize,
+      height: _logoSize,
+      alignment: pw.Alignment.center,
+      decoration: pw.BoxDecoration(
+        color: PdfColors.blue50,
+        border: pw.Border.all(color: PdfColors.blue200, width: 0.6),
+        borderRadius: pw.BorderRadius.circular(10),
+      ),
+      child: pw.Text(
+        initial,
+        style: pw.TextStyle(
+          fontSize: 26,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColors.blue900,
+        ),
+      ),
+    );
+  }
+
+  static pw.Widget _letterhead(
+    FeeLetterhead l,
+    PayslipDocument d,
+    PayslipLogos logos,
+  ) {
     final name = (l.schoolName.isEmpty ? d.schoolName : l.schoolName).trim();
     final branch = (l.branchName.isEmpty ? d.branchName : l.branchName).trim();
+    final school = _image(logos.schoolLogo);
+    final app = _image(logos.appLogo);
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
-        _headerLine(
-          (name.isEmpty ? 'School' : name).toUpperCase(),
-          16,
-          bold: true,
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.center,
+          children: [
+            school == null ? _initialBadge(name) : _logoBox(school),
+            pw.SizedBox(width: 10),
+            pw.Expanded(
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                children: [
+                  _headerLine(
+                    (name.isEmpty ? 'School' : name).toUpperCase(),
+                    16,
+                    bold: true,
+                  ),
+                  if (branch.isNotEmpty && branch != name)
+                    _headerLine(branch, 11, bold: true),
+                  for (final line in l.addressLines) _headerLine(line, 9),
+                  if (l.contactLine.isNotEmpty) _headerLine(l.contactLine, 9),
+                ],
+              ),
+            ),
+            pw.SizedBox(width: 10),
+            // An empty box of the same width keeps the details centred when
+            // the app mark cannot be read.
+            app == null
+                ? pw.SizedBox(width: _logoSize, height: _logoSize)
+                : _logoBox(app),
+          ],
         ),
-        if (branch.isNotEmpty && branch != name)
-          _headerLine(branch, 11, bold: true),
-        for (final line in l.addressLines) _headerLine(line, 9),
-        if (l.contactLine.isNotEmpty) _headerLine(l.contactLine, 9),
         pw.SizedBox(height: 8),
         pw.Container(
           padding: const pw.EdgeInsets.symmetric(vertical: 5, horizontal: 8),
@@ -71,6 +167,25 @@ abstract final class PayslipPdf {
       ],
     );
   }
+
+  /// "OFFICIAL" across the middle of every page, light enough to read through.
+  static pw.Widget _watermark(pw.Context context) => pw.FullPage(
+    ignoreMargins: true,
+    child: pw.Center(
+      child: pw.Transform.rotate(
+        angle: 35 * math.pi / 180,
+        child: pw.Text(
+          watermark,
+          style: pw.TextStyle(
+            fontSize: 110,
+            fontWeight: pw.FontWeight.bold,
+            letterSpacing: 10,
+            color: PdfColors.grey200,
+          ),
+        ),
+      ),
+    ),
+  );
 
   static pw.Widget _kv(
     String k,
@@ -142,21 +257,93 @@ abstract final class PayslipPdf {
     return out;
   }
 
+  /// Status | Days | Paid | Not paid, then the stored totals. When an older
+  /// payslip's counts do not add up to its totals, only the days per status
+  /// are shown (never a paid / not paid figure that disagrees with the pay).
+  static pw.Widget _attendance(PayslipAttendance a) {
+    const cell = pw.TextStyle(fontSize: 9);
+    final bold = pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold);
+    final split = a.reconciles;
+    pw.Widget c(
+      String t, {
+      pw.TextStyle style = cell,
+      pw.TextAlign align = pw.TextAlign.right,
+    }) => pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 2, horizontal: 3),
+      child: pw.Text(t, style: style, textAlign: align),
+    );
+    pw.Widget status(String code, String label, {pw.TextStyle? style}) =>
+        pw.Padding(
+          padding: const pw.EdgeInsets.symmetric(vertical: 2, horizontal: 3),
+          child: pw.Row(
+            children: [
+              pw.SizedBox(width: 20, child: pw.Text(code, style: bold)),
+              pw.Expanded(child: pw.Text(label, style: style ?? cell)),
+            ],
+          ),
+        );
+    final line = pw.BorderSide(width: 0.4, color: PdfColors.grey600);
+    return _section('Attendance', [
+      pw.Table(
+        columnWidths: {
+          0: const pw.FlexColumnWidth(4),
+          1: const pw.FlexColumnWidth(1.2),
+          if (split) 2: const pw.FlexColumnWidth(1.2),
+          if (split) 3: const pw.FlexColumnWidth(1.4),
+        },
+        children: [
+          pw.TableRow(
+            decoration: pw.BoxDecoration(border: pw.Border(bottom: line)),
+            children: [
+              c('Status', style: bold, align: pw.TextAlign.left),
+              c('Days', style: bold),
+              if (split) c('Paid', style: bold),
+              if (split) c('Not paid', style: bold),
+            ],
+          ),
+          for (final r in a.rows)
+            pw.TableRow(
+              children: [
+                status(r.code, r.label),
+                c(daysText(r.days)),
+                if (split) c(daysText(r.paid)),
+                if (split) c(daysText(r.notPaid)),
+              ],
+            ),
+          pw.TableRow(
+            decoration: pw.BoxDecoration(border: pw.Border(top: line)),
+            children: [
+              c(a.totalLabel, style: bold, align: pw.TextAlign.left),
+              c('${a.totalDays}', style: bold),
+              if (split) c(daysText(a.paidDays), style: bold),
+              if (split) c(daysText(a.unpaidDays), style: bold),
+            ],
+          ),
+        ],
+      ),
+    ]);
+  }
+
   static Future<Uint8List> build(
     PayslipDocument d, {
     FeeLetterhead letterhead = const FeeLetterhead(),
+    PayslipLogos logos = const PayslipLogos(),
   }) {
     final c = d.currency;
+    final attendance = d.attendance;
     final doc = pw.Document(
       title: 'Payslip ${d.period} ${d.staffName}',
       author: d.schoolName,
     );
     doc.addPage(
       pw.MultiPage(
-        pageFormat: pageFormat,
-        margin: const pw.EdgeInsets.all(36),
+        pageTheme: pw.PageTheme(
+          pageFormat: pageFormat,
+          margin: const pw.EdgeInsets.all(36),
+          buildBackground: _watermark,
+        ),
         build: (context) => [
-          _letterhead(letterhead, d),
+          _letterhead(letterhead, d, logos),
           pw.SizedBox(height: 12),
           pw.Row(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -184,7 +371,7 @@ abstract final class PayslipPdf {
                 crossAxisAlignment: pw.CrossAxisAlignment.end,
                 children: [
                   pw.Text(
-                    'Paid ${daysText(d.paidDays)} of ${d.workingDays} school days',
+                    d.paidDaysLabel,
                     style: const pw.TextStyle(fontSize: 10),
                   ),
                   if (d.unpaidDays > 0)
@@ -196,7 +383,11 @@ abstract final class PayslipPdf {
               ),
             ],
           ),
-          pw.SizedBox(height: 12),
+          if (!attendance.isEmpty) ...[
+            pw.SizedBox(height: 12),
+            _attendance(attendance),
+          ],
+          pw.SizedBox(height: 8),
           _section('Earnings', _rows(d.earnings, c)),
           pw.SizedBox(height: 8),
           _section('Deductions', _rows(d.deductions, c)),
@@ -236,9 +427,32 @@ abstract final class PayslipPdf {
               style: const pw.TextStyle(fontSize: 10),
             ),
           pw.SizedBox(height: 18),
-          pw.Text(
-            'This is a computer-generated payslip.',
-            style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
+          pw.Container(
+            padding: const pw.EdgeInsets.only(top: 6),
+            decoration: const pw.BoxDecoration(
+              border: pw.Border(
+                top: pw.BorderSide(width: 0.4, color: PdfColors.grey500),
+              ),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text(
+                  'This is a computer-generated payslip.',
+                  style: const pw.TextStyle(
+                    fontSize: 8,
+                    color: PdfColors.grey700,
+                  ),
+                ),
+                pw.Text(
+                  'Powered by EazySchool 360',
+                  style: const pw.TextStyle(
+                    fontSize: 8,
+                    color: PdfColors.grey700,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

@@ -103,7 +103,10 @@ test('a staff member reads their own payslip: figures, the school, the one-off i
   assert.deepEqual([p.schoolName, p.branchName, p.staffName, p.employeeCode, p.paidDate, p.paymentMode, p.netMinor, p.grossMinor], ['Rosewood High', 'Main campus', 'Asha Rao', 'E1', '2026-11-30', 'BANK_TRANSFER', 2600000, 2600000]);
   assert.deepEqual(p.adjustments, [{ label: 'Diwali bonus', kind: 'EARNING', amountMinor: 500000 }]);
   assert.equal(p.lines[0].name, 'Basic salary');
-  assert.deepEqual([p.workingDays, p.paidDays, p.unpaidDays], [21, 21, 0]);
+  assert.deepEqual([p.workingDays, p.totalDays, p.paidDays, p.unpaidDays], [21, 30, 30, 0]);
+  assert.equal(p.days.weeklyOff, 9, 'paid weekly offs are printed on the payslip');
+  assert.equal(p.days.present, 21, 'the attendance counts printed on the payslip');
+  assert.equal(p.unmarkedDays, 'PAID', 'the policy the run was calculated with');
   const text = JSON.stringify(p);
   for (const hidden of ['Internal: trust approved this', 'warnings', 'NEFT-1', 'createdBy', 'baseGross']) assert.equal(text.includes(hidden), false, hidden);
 });

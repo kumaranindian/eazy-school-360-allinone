@@ -1,3 +1,5 @@
+import '../../../../core/errors/app_failure.dart';
+import '../../../../core/tenant/school_country.dart';
 import '../../../../core/regional/school_time.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +11,7 @@ import '../../../../core/permissions/permission.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/utils/date_formatting.dart';
 import '../../../../core/validators/validators.dart';
+import '../../domain/staff_rules.dart';
 import '../../../../shared/error/empty_view.dart';
 import '../../../../shared/loading/async_value_widget.dart';
 import '../../../students/domain/blood_group.dart';
@@ -167,8 +170,45 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
     if (mounted) setState(() {});
   });
 
+  /// Server refusals (a duplicate phone / email) shown under their field.
+  String? _phoneServerError;
+  String? _emailServerError;
+
+  /// STF-01-DEF-03: over 70 on the joining date is allowed after a question.
+  Future<bool> _confirmAge() async {
+    final warning = StaffRules.ageWarning(
+      _dateOfBirth!,
+      on: _joiningDate ?? SchoolTime.wallNow(),
+    );
+    if (warning == null) return true;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Check the date of birth'),
+        content: Text(warning),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-staff-age'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('It is right'),
+          ),
+        ],
+      ),
+    );
+    return go == true;
+  }
+
   Future<void> _save() async {
+    setState(() {
+      _phoneServerError = null;
+      _emailServerError = null;
+    });
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!await _confirmAge() || !mounted) return;
     setState(() {}); // the button shows the lock
 
     final base = widget.existing;
@@ -247,6 +287,17 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
       }
     } else {
       final error = ref.read(staffWriteControllerProvider).error ?? failure;
+      // STF-01-DEF-02: "Already used by Priya QATeacher (EMP-0001)." under
+      // the field it is about.
+      if (error is ValidationFailure &&
+          (error.keys.contains('phone') || error.keys.contains('email'))) {
+        setState(() {
+          if (error.keys.contains('phone')) _phoneServerError = error.message;
+          if (error.keys.contains('email')) _emailServerError = error.message;
+        });
+        _formKey.currentState?.validate();
+        return;
+      }
       context.showSnackBar(
         error == null
             ? 'Unable to save this staff member.'
@@ -413,6 +464,7 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
                       Validators.required(v, fieldName: 'Last name'),
                 ),
                 DateFormField(
+                  key: const ValueKey('staff-dob'),
                   label: 'Date of birth',
                   value: _dateOfBirth,
                   onChanged: (d) => _dateOfBirth = d,
@@ -420,6 +472,13 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
                   firstDate: DateTime(1940),
                   lastDate: SchoolTime.wallNow(),
                   initialPickerDate: DateTime(1990),
+                  // STF-01-DEF-03: at least 18 on the joining date.
+                  validator: (d) => StaffRules.dateOfBirthProblem(
+                    d,
+                    joining: _joiningDate,
+                    today: SchoolTime.wallNow(),
+                    format: formatDisplayDate,
+                  ),
                 ),
                 DropdownButtonFormField<Gender>(
                   isExpanded: true,
@@ -454,10 +513,21 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
             FormGrid(
               children: [
                 TextFormField(
+                  key: const ValueKey('staff-phone'),
                   controller: _phone,
                   keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Phone'),
-                  validator: (v) => Validators.phone(v, required: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Phone',
+                    errorMaxLines: 3,
+                  ),
+                  onChanged: (_) => _phoneServerError = null,
+                  validator: (v) =>
+                      _phoneServerError ??
+                      Validators.phone(
+                        v,
+                        required: true,
+                        countryCode: schoolCountryCode(ref),
+                      ),
                 ),
                 TextFormField(
                   controller: _alternatePhone,
@@ -465,17 +535,23 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
                   decoration: const InputDecoration(
                     labelText: 'Alternate phone (optional)',
                   ),
-                  validator: Validators.phone,
+                  validator: (v) =>
+                      Validators.phone(v, countryCode: schoolCountryCode(ref)),
                 ),
                 TextFormField(
+                  key: const ValueKey('staff-email'),
                   controller: _email,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
                     labelText: 'Email (optional)',
+                    errorMaxLines: 3,
                   ),
-                  validator: (v) => (v == null || v.trim().isEmpty)
-                      ? null
-                      : Validators.email(v),
+                  onChanged: (_) => _emailServerError = null,
+                  validator: (v) =>
+                      _emailServerError ??
+                      ((v == null || v.trim().isEmpty)
+                          ? null
+                          : Validators.email(v)),
                 ),
               ],
             ),
@@ -520,12 +596,22 @@ class _StaffFormState extends ConsumerState<_StaffForm> {
             FormGrid(
               children: [
                 DateFormField(
+                  key: const ValueKey('staff-joining'),
                   label: 'Joining date',
                   value: _joiningDate,
                   onChanged: (d) => _joiningDate = d,
                   format: formatDisplayDate,
                   firstDate: DateTime(1980),
-                  lastDate: SchoolTime.wallNow().add(const Duration(days: 365)),
+                  lastDate: StaffRules.addMonths(
+                    SchoolTime.wallNow(),
+                    StaffRules.maxMonthsAhead,
+                  ),
+                  validator: (d) => StaffRules.joiningProblem(
+                    d,
+                    dob: _dateOfBirth,
+                    today: SchoolTime.wallNow(),
+                    format: formatDisplayDate,
+                  ),
                 ),
                 DropdownButtonFormField<EmploymentType>(
                   isExpanded: true,

@@ -84,4 +84,9 @@ function workingDatesOf(period, workingDays, holidays) {
   });
 }
 
-module.exports = { WEEKDAYS, DEFAULT_PATTERN, KEY, PERIOD, weekdayOf, occurrenceOf, keyOf, patternFor, isWeeklyOff, dayKind, datesOf, workingDatesOf };
+/** Every date of `yyyy-mm` -> its kind (see dayKind), for payroll's calendar-day basis (paid holidays and offs). */
+function monthCalendar(period, workingDays, holidays) {
+  return Object.fromEntries(datesOf(period).map((k) => [k, dayKind(k, workingDays, holidays)]));
+}
+
+module.exports = { WEEKDAYS, DEFAULT_PATTERN, KEY, PERIOD, weekdayOf, occurrenceOf, keyOf, patternFor, isWeeklyOff, dayKind, datesOf, workingDatesOf, monthCalendar };

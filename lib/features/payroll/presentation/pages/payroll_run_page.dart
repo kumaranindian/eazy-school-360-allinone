@@ -124,11 +124,12 @@ class _RunState extends ConsumerState<_Run> {
   }
 
   Future<void> _approve(PayrollRunDetail d) async {
-    final ok = await showDialog<bool>(
+    final self = RunActions.needsSelfReview(d);
+    final ok = await showDialog<_Approval>(
       context: context,
-      builder: (_) => _ApproveDialog(run: d.run),
+      builder: (_) => _ApproveDialog(run: d.run, selfReview: self),
     );
-    if (ok != true) return;
+    if (ok == null) return;
     await _do(
       () => _repo.approveRun(
         widget.schoolId,
@@ -136,6 +137,8 @@ class _RunState extends ConsumerState<_Run> {
         widget.period,
         acknowledgeWarnings: d.run.needsReview,
         baseVersion: d.run.version,
+        selfReviewed: self,
+        reason: self ? ok.reason : null,
       ),
       done: 'Run approved.',
     );
@@ -246,7 +249,9 @@ class _RunState extends ConsumerState<_Run> {
                 ),
                 if (run.approvedByName != null)
                   Text(
-                    'Approved by ${run.approvedByName}',
+                    'Approved by ${run.approvedByName}'
+                    '${run.selfApproved ? ' (self-approved: ${run.selfApprovalReason ?? ''})' : ''}',
+                    key: const ValueKey('run-approved-by'),
                     style: text.bodySmall,
                   ),
                 if (run.status == RunStatus.paid)
@@ -302,7 +307,9 @@ class _RunState extends ConsumerState<_Run> {
             if (RunActions.canApprove(d))
               FilledButton(
                 key: const ValueKey('run-approve'),
-                onPressed: _busy ? null : () => _approve(d),
+                onPressed: _busy || RunActions.approveBlockedNote(d) != null
+                    ? null
+                    : () => _approve(d),
                 child: const Text('Approve'),
               ),
             if (RunActions.canPay(d))
@@ -354,7 +361,19 @@ class _RunState extends ConsumerState<_Run> {
               ),
           ],
         ),
+        // FEE-05-DEF-03: Approve is disabled for the preparer, with why.
         if (run.status == RunStatus.calculated &&
+            d.canApprove &&
+            RunActions.approveBlockedNote(d) != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Text(
+              RunActions.approveBlockedNote(d)!,
+              key: const ValueKey('run-approve-note'),
+              style: text.bodySmall,
+            ),
+          )
+        else if (run.status == RunStatus.calculated &&
             d.canApprove &&
             !d.allowSelfApproval)
           Padding(
@@ -372,7 +391,7 @@ class _RunState extends ConsumerState<_Run> {
               key: ValueKey('slip-${p.staffId}'),
               title: Text(p.name),
               subtitle: Text(
-                'Paid ${daysText(p.paidDays)} of ${p.workingDays} days'
+                'Paid ${daysText(p.paidDays)} of ${p.totalDays} days'
                 '${p.adjustmentCount > 0 ? ' · ${p.adjustmentCount} adjustment${p.adjustmentCount == 1 ? '' : 's'}' : ''}'
                 '${p.warningCount > 0 ? ' · ${p.warningCount} to check' : ''}',
               ),
@@ -422,10 +441,18 @@ class _History extends ConsumerWidget {
   }
 }
 
+class _Approval {
+  final String? reason;
+  const _Approval(this.reason);
+}
+
 class _ApproveDialog extends StatefulWidget {
   final PayrollRun run;
 
-  const _ApproveDialog({required this.run});
+  /// FEE-05-OBS-04: the approver prepared this run.
+  final bool selfReview;
+
+  const _ApproveDialog({required this.run, this.selfReview = false});
 
   @override
   State<_ApproveDialog> createState() => _ApproveDialogState();
@@ -433,6 +460,15 @@ class _ApproveDialog extends StatefulWidget {
 
 class _ApproveDialogState extends State<_ApproveDialog> {
   bool _reviewed = false;
+  bool _selfReviewed = false;
+  final _reason = TextEditingController();
+  String? _reasonError;
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -454,18 +490,60 @@ class _ApproveDialogState extends State<_ApproveDialog> {
               onChanged: (v) => setState(() => _reviewed = v == true),
               title: const Text('I have reviewed the things to check'),
             ),
+          if (widget.selfReview) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              'You prepared this run. Self-approval is allowed for this '
+              'school; it is recorded and marked on the run.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            CheckboxListTile(
+              key: const ValueKey('run-self-reviewed'),
+              contentPadding: EdgeInsets.zero,
+              value: _selfReviewed,
+              onChanged: (v) => setState(() => _selfReviewed = v == true),
+              title: const Text(
+                'I have checked every payslip in this run myself',
+              ),
+            ),
+            TextField(
+              key: const ValueKey('run-self-reason'),
+              controller: _reason,
+              onChanged: (_) {
+                if (_reasonError != null) setState(() => _reasonError = null);
+              },
+              decoration: InputDecoration(
+                labelText: 'Why you are approving your own run',
+                errorText: _reasonError,
+              ),
+            ),
+          ],
         ],
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
           key: const ValueKey('run-approve-confirm'),
-          onPressed: r.needsReview && !_reviewed
+          onPressed:
+              (r.needsReview && !_reviewed) ||
+                  (widget.selfReview && !_selfReviewed)
               ? null
-              : () => Navigator.pop(context, true),
+              : () {
+                  final reason = _reason.text.trim();
+                  if (widget.selfReview && reason.length < 10) {
+                    setState(
+                      () => _reasonError = 'Say why (at least 10 characters).',
+                    );
+                    return;
+                  }
+                  Navigator.pop(
+                    context,
+                    _Approval(widget.selfReview ? reason : null),
+                  );
+                },
           child: const Text('Approve'),
         ),
       ],
@@ -708,7 +786,11 @@ class _SlipDialogState extends ConsumerState<_SlipDialog> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Paid ${daysText(p.row.paidDays)} of ${p.row.workingDays} school days',
+                  paidDaysText(
+                    p.row.paidDays,
+                    p.row.totalDays,
+                    p.row.workingDays,
+                  ),
                 ),
                 const Divider(),
                 for (final l in p.lines)

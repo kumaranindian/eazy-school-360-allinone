@@ -357,9 +357,9 @@ test('changeInitialPassword: only while flagged, policy enforced, flag cleared, 
   const db = fakeDb({ 'users/u1': { login: { mustChangePassword: true, enabled: true } }, 'users/u2': { login: { enabled: true } } });
   const auth = fakeAuth();
   const ctx = { db, auth, now: 'NOW' };
-  assert.deepStrictEqual(await changeInitialPassword(ctx, 'u1', { newPassword: 'short' }), { error: 'INVALID_ARGUMENT' });
-  assert.deepStrictEqual(await changeInitialPassword(ctx, 'u2', { newPassword: 'Another2026' }), { error: 'NOT_REQUIRED' });
-  assert.deepStrictEqual(await changeInitialPassword(ctx, 'u1', { newPassword: 'Another2026' }), { ok: true });
+  assert.deepStrictEqual(await changeInitialPassword(ctx, 'u1', { newPassword: 'short', currentPassword: 'Temp2026x' }), { error: 'INVALID_ARGUMENT' });
+  assert.deepStrictEqual(await changeInitialPassword(ctx, 'u2', { newPassword: 'Another2026', currentPassword: 'Temp2026x' }), { error: 'NOT_REQUIRED' });
+  assert.deepStrictEqual(await changeInitialPassword(ctx, 'u1', { newPassword: 'Another2026', currentPassword: 'Temp2026x' }), { ok: true });
   assert.strictEqual(auth_calls.updated[0].patch.password, 'Another2026');
   assert.deepStrictEqual(auth_calls.revoked, ['u1']);
   assert.strictEqual(db.store.get('users/u1').login.mustChangePassword, undefined);
@@ -436,4 +436,33 @@ test('resetLoginPassword (bulk): random passwords are distinct and returned per 
   assert.strictEqual((await reset(db, fakeAuth(), { id: undefined, ids: [] })).error, 'INVALID_ARGUMENT');
   assert.strictEqual((await reset(db, fakeAuth(), { id: undefined, ids: Array.from({ length: 51 }, (_, i) => `i${i}`) })).error, 'INVALID_ARGUMENT');
   assert.strictEqual((await reset(db, fakeAuth(), { id: undefined, ids: ['t5'] }, 'u5')).error, 'PERMISSION_DENIED');
+});
+
+test('PAR-01-DEF-02 / STF-01-DEF-05: the new password must differ from the temporary one, which is verified', async () => {
+  const mk = () => fakeDb({ 'users/u1': { email: 'p@x.com', login: { mustChangePassword: true, enabled: true } } });
+  const auth = fakeAuth();
+  const checked = [];
+  const verifyPassword = async (email, pw) => (checked.push(email), pw === 'Temp2026x');
+  let db = mk();
+  const ctx = () => ({ db, auth, now: 'NOW', verifyPassword });
+  assert.deepStrictEqual(await changeInitialPassword(ctx(), 'u1', { newPassword: 'Temp2026x', currentPassword: 'Temp2026x' }), { error: 'SAME_AS_TEMPORARY' });
+  assert.deepStrictEqual(await changeInitialPassword(ctx(), 'u1', { newPassword: 'Mine2026x' }), { error: 'CURRENT_REQUIRED' });
+  // A wrong "current" password cannot be used to slip the temporary one through.
+  assert.deepStrictEqual(await changeInitialPassword(ctx(), 'u1', { newPassword: 'Temp2026x', currentPassword: 'Wrong2026x' }), { error: 'WRONG_CURRENT' });
+  assert.strictEqual(db.store.get('users/u1').login.mustChangePassword, true, 'the flag stays until a change succeeds');
+  assert.deepStrictEqual(await changeInitialPassword(ctx(), 'u1', { newPassword: 'Mine2026x', currentPassword: 'Temp2026x' }), { ok: true });
+  assert.strictEqual(db.store.get('users/u1').login.mustChangePassword, undefined);
+  assert.deepStrictEqual(checked, ['p@x.com', 'p@x.com']);
+  db = mk();
+  const limited = { db, auth, now: 'NOW', verifyPassword: async () => 'RATE_LIMITED' };
+  assert.deepStrictEqual(await changeInitialPassword(limited, 'u1', { newPassword: 'Mine2026x', currentPassword: 'Temp2026x' }), { error: 'RATE_LIMITED' });
+});
+
+test('PAR-01-DEF-01: callables refuse a password session that must still change its password', () => {
+  const { loginAllowed } = require('./access');
+  const t = (p) => ({ firebase: { sign_in_provider: p } });
+  const u = { status: 'ACTIVE', login: { enabled: true, effective: ['PASSWORD', 'GOOGLE'], mustChangePassword: true } };
+  assert.ok(!loginAllowed(u, t('password')));
+  assert.ok(loginAllowed(u, t('google.com')), 'a Google sign-in never used the temporary password');
+  assert.ok(loginAllowed({ ...u, login: { ...u.login, mustChangePassword: false } }, t('password')));
 });

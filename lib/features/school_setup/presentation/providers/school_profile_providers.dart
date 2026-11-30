@@ -60,6 +60,19 @@ class SchoolProfileWriteController extends AsyncNotifier<void> {
         .updateBranch(branch, updatedBy: updatedBy),
   );
 
+  /// (De)activates a branch with a reason (SET-01-DEF-03; the server refuses
+  /// the last active branch and records who, when and why).
+  Future<bool> setBranchStatus(
+    String schoolId,
+    String branchId, {
+    required bool active,
+    required String reason,
+  }) => _run(
+    () => ref
+        .read(schoolRepositoryProvider)
+        .setBranchStatus(schoolId, branchId, active: active, reason: reason),
+  );
+
   Future<bool> _run(Future<void> Function() action) async {
     state = const AsyncLoading();
     state = await AsyncValue.guard(action);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/errors/app_failure.dart';
 import '../../../../core/validators/validators.dart';
 import '../../../../core/errors/error_mapper.dart';
 import '../../../../core/routing/app_routes.dart';
@@ -27,11 +28,16 @@ class ChangeInitialPasswordPage extends ConsumerStatefulWidget {
 class _ChangeInitialPasswordPageState
     extends ConsumerState<ChangeInitialPasswordPage> {
   final _formKey = GlobalKey<FormState>();
+  final _current = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
   bool _show = false;
   bool _saving = false;
   String? _error;
+
+  /// Server refusals shown under their field.
+  String? _currentError;
+  String? _newError;
 
   @override
   void initState() {
@@ -50,12 +56,22 @@ class _ChangeInitialPasswordPageState
 
   @override
   void dispose() {
+    _current.dispose();
     _password.dispose();
     _confirm.dispose();
     super.dispose();
   }
 
-  static String? _policy(String? v) => Validators.newPasswordProblem(v ?? '');
+  /// The registration rule, and never the temporary password again
+  /// (PAR-01-DEF-02 / STF-01-DEF-05; the server checks both too).
+  String? _policy(String? v) {
+    if (_newError != null) return _newError;
+    final value = v ?? '';
+    if (value.isNotEmpty && value == _current.text) {
+      return 'Choose a password different from the temporary one.';
+    }
+    return Validators.newPasswordProblem(value);
+  }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
@@ -65,7 +81,10 @@ class _ChangeInitialPasswordPageState
       _error = null;
     });
     try {
-      await ref.read(changeInitialPasswordProvider)(_password.text);
+      await ref.read(changeInitialPasswordProvider)(
+        currentPassword: _current.text,
+        newPassword: _password.text,
+      );
       // The server ends every session when the password changes: sign in again
       // with the new one, then reload the profile (the flag is now cleared).
       if (email != null) {
@@ -75,7 +94,16 @@ class _ChangeInitialPasswordPageState
       }
       ref.invalidate(tenantContextProvider);
     } catch (e) {
-      if (mounted) setState(() => _error = userMessageFor(e));
+      if (!mounted) return;
+      if (e is ValidationFailure && e.keys.contains('currentPassword')) {
+        setState(() => _currentError = e.message);
+        _formKey.currentState?.validate();
+      } else if (e is ValidationFailure && e.keys.contains('newPassword')) {
+        setState(() => _newError = e.message);
+        _formKey.currentState?.validate();
+      } else {
+        setState(() => _error = userMessageFor(e));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -95,7 +123,28 @@ class _ChangeInitialPasswordPageState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             TextFormField(
+              key: const ValueKey('temporary-password'),
+              controller: _current,
+              obscureText: !_show,
+              enabled: !_saving,
+              autofillHints: const [AutofillHints.password],
+              decoration: const InputDecoration(
+                labelText: 'Temporary password',
+              ),
+              onChanged: (_) {
+                if (_currentError != null) setState(() => _currentError = null);
+              },
+              validator: (v) =>
+                  _currentError ??
+                  ((v ?? '').isEmpty ? 'Enter the temporary password.' : null),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            TextFormField(
+              key: const ValueKey('new-password'),
               controller: _password,
+              onChanged: (_) {
+                if (_newError != null) setState(() => _newError = null);
+              },
               obscureText: !_show,
               enabled: !_saving,
               autofillHints: const [AutofillHints.newPassword],

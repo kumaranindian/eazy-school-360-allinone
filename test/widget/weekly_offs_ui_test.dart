@@ -129,7 +129,7 @@ Future<void> _pump(
   await tester.pumpAndSettle();
 }
 
-Finder _save() => find.widgetWithText(FilledButton, 'Save');
+Finder _save() => find.byKey(const ValueKey('weekly-offs-save'));
 String _summary(WidgetTester tester) =>
     tester.widget<Text>(find.byKey(const ValueKey('weeklyOffSummary'))).data!;
 
@@ -159,6 +159,12 @@ void main() {
       final calendar = FakeCalendarRepository(workingDays: _sundayOff());
       await _pump(tester, calendar);
       expect(tester.widget<FilledButton>(_save()).onPressed, isNotNull);
+      // Said plainly: confirming the defaults completes the step.
+      expect(find.text('Confirm defaults'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('weekly-offs-defaults-hint')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('alternate Saturdays: 2nd and 4th, saved as off-weeks', (
@@ -432,6 +438,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Save anyway'));
       await tester.pumpAndSettle();
+      // On a Sunday (the weekly off here) SET-01-OBS-04 also asks.
+      final weeklyOff = find.byKey(const ValueKey('save-on-weekly-off'));
+      if (weeklyOff.evaluate().isNotEmpty) {
+        await tester.tap(weeklyOff);
+        await tester.pumpAndSettle();
+      }
       expect(calendar.createdHolidays, hasLength(1));
       expect(calendar.createdHolidays.single.name, 'Sports day');
       expect(calendar.holidays, hasLength(2)); // both records kept

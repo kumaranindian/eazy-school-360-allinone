@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:printing/printing.dart';
 
+import '../../../../shared/branding/school_branding.dart';
 import '../../../school_setup/presentation/providers/school_providers.dart';
 import '../../domain/fee_letterhead.dart';
 import '../../domain/invoice.dart';
@@ -50,17 +51,29 @@ class FeePrint {
         ),
       );
 
-  static Future<Uint8List> _receiptBytes(WidgetRef ref, Receipt r) async =>
-      FeePdf.receipt(
-        r,
-        letterhead: await loadLetterhead(
-          ref,
-          schoolId: r.schoolId,
-          branchId: r.branchId,
-          schoolName: r.schoolName,
-          branchName: r.branchName,
-        ),
-      );
+  static Future<Uint8List> _receiptBytes(WidgetRef ref, Receipt r) async {
+    // FEE-01-OBS-03: the school logo when it can be read (never required).
+    Uint8List? logo;
+    try {
+      final url = ref.read(schoolBrandingProvider)?.logoUrl;
+      if (url != null) {
+        logo = await ref.read(schoolRepositoryProvider).schoolLogoBytes(url);
+      }
+    } catch (_) {
+      logo = null;
+    }
+    return FeePdf.receipt(
+      r,
+      letterhead: await loadLetterhead(
+        ref,
+        schoolId: r.schoolId,
+        branchId: r.branchId,
+        schoolName: r.schoolName,
+        branchName: r.branchName,
+      ),
+      logo: logo,
+    );
+  }
 
   static Future<void> printInvoice(WidgetRef ref, Invoice i) async {
     final bytes = await _invoiceBytes(ref, i);

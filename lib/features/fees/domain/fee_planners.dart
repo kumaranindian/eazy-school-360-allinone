@@ -273,7 +273,7 @@ abstract final class InvoicePlanner {
         final chargeId =
             '${a.assignmentId}__${BillingPeriod.chargeKeyFor(s.frequency, period.key)}';
         if (existingChargeIds.contains(chargeId)) continue;
-        final net = s.amountMinor - a.concessionFor(s.amountMinor);
+        final net = s.amountMinor - a.concessionOn(issueDateKey, s.amountMinor);
         if (net <= 0) continue;
         final cur =
             byId[s.structureId] ?? (name: s.name, students: 0, total: 0);
@@ -340,17 +340,29 @@ abstract final class InvoicePlanner {
       final whyNot = <String>{};
       var maxOffset = 0;
       var sawAssignment = false;
+      // FEE-01-DEF-03: every fee of the period already billed reads
+      // "Already billed for November 2026", not "No fees assigned".
+      var billedCount = 0;
+      var consideredCount = 0;
       for (final item
           in assignmentsByStudent[student.studentId] ??
               const <BillableAssignment>[]) {
         final a = item.assignment;
         final s = item.structure;
         if (!a.isActive || a.academicYearId != academicYearId) continue;
+        sawAssignment = true;
+        final billed =
+            s != null &&
+            s.frequency == period.kind &&
+            existingChargeIds.contains(
+              '${a.assignmentId}__${BillingPeriod.chargeKeyFor(s.frequency, period.key)}',
+            );
+        if (billed) billedCount++;
+        consideredCount++;
         if (selectedStructureIds != null &&
             !selectedStructureIds.contains(a.structureId)) {
           continue;
         }
-        sawAssignment = true;
         if (s == null) {
           whyNot.add('an assigned fee structure no longer exists');
           continue;
@@ -377,7 +389,8 @@ abstract final class InvoicePlanner {
           continue;
         }
 
-        final discount = a.concessionFor(s.amountMinor);
+        // FEE-01-DEF-01: the concession in force on the issue date.
+        final discount = a.concessionOn(issueDateKey, s.amountMinor);
         lines.add(
           InvoiceLine(
             assignmentId: a.assignmentId,
@@ -387,7 +400,10 @@ abstract final class InvoicePlanner {
             description: s.description,
             amountMinor: s.amountMinor,
             discountMinor: discount,
-            concessionNote: discount > 0 ? a.concessionReason : null,
+            concessionNote: discount > 0
+                ? (a.concessionOnDate(issueDateKey).reason ??
+                      a.concessionReason)
+                : null,
             chargeId: chargeId,
           ),
         );
@@ -398,10 +414,14 @@ abstract final class InvoicePlanner {
         skipped.add(
           SkippedItem(
             student.name,
-            sawAssignment
-                ? 'No ${period.kind.displayName.toLowerCase()} fees to bill for ${period.label}'
-                      '${whyNot.isEmpty ? '' : ' — ${whyNot.join('; ')}'}'
-                : 'No fees assigned',
+            !sawAssignment
+                ? 'No fees assigned'
+                : (billedCount > 0 &&
+                      (billedCount == consideredCount ||
+                          whyNot.every((w) => w.contains('already billed'))))
+                ? 'Already billed for ${period.label}'
+                : 'No ${period.kind.displayName.toLowerCase()} fees to bill for ${period.label}'
+                      '${whyNot.isEmpty ? '' : ' — ${whyNot.join('; ')}'}',
           ),
         );
         continue;
@@ -438,6 +458,12 @@ class StudentFeeSummary {
   final int overdueMinor;
   final int upcomingMinor;
 
+  /// Invoices billed (void ones not counted).
+  final int billedCount;
+
+  /// The earliest due date (yyyy-MM-dd) of an invoice with a balance.
+  final String? nextDueKey;
+
   const StudentFeeSummary({
     required this.payableMinor,
     required this.waivedMinor,
@@ -445,7 +471,14 @@ class StudentFeeSummary {
     required this.balanceMinor,
     required this.overdueMinor,
     required this.upcomingMinor,
+    this.billedCount = 0,
+    this.nextDueKey,
   });
+
+  /// PAR-01-OBS-02: "All paid" only when something was billed and nothing is
+  /// due; with no invoices nothing has been billed yet.
+  bool get nothingBilled => billedCount == 0;
+  bool get allPaid => billedCount > 0 && balanceMinor == 0;
 
   factory StudentFeeSummary.of(
     Iterable<Invoice> invoices, {
@@ -456,8 +489,15 @@ class StudentFeeSummary {
         paid = 0,
         balance = 0,
         overdue = 0,
-        upcoming = 0;
+        upcoming = 0,
+        billed = 0;
+    String? nextDue;
     for (final i in invoices.where((i) => !i.isVoid)) {
+      billed += 1;
+      if (i.balanceMinor > 0 &&
+          (nextDue == null || i.dueDateKey.compareTo(nextDue) < 0)) {
+        nextDue = i.dueDateKey;
+      }
       payable += i.payableMinor;
       waived += i.waivedMinor;
       paid += i.paidMinor;
@@ -475,6 +515,8 @@ class StudentFeeSummary {
       balanceMinor: balance,
       overdueMinor: overdue,
       upcomingMinor: upcoming,
+      billedCount: billed,
+      nextDueKey: nextDue,
     );
   }
 }

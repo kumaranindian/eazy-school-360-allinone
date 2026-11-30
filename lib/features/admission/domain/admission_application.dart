@@ -286,6 +286,10 @@ class AdmissionDocument {
   final DateTime? uploadedAt;
   final DateTime? verifiedAt;
 
+  /// ADM-01-OBS-02: the original was checked at the desk (no file).
+  final bool inPerson;
+  final String? verificationNote;
+
   const AdmissionDocument({
     required this.id,
     required this.type,
@@ -300,6 +304,8 @@ class AdmissionDocument {
     this.verifiedBy,
     this.uploadedAt,
     this.verifiedAt,
+    this.inPerson = false,
+    this.verificationNote,
   });
 
   bool get isImage => DocumentLimits.imageTypes.contains(contentType);
@@ -326,6 +332,8 @@ class AdmissionDocument {
     revision: d['revision'] is int ? d['revision'] as int : 1,
     uploadedAt: uploadedAt,
     verifiedAt: verifiedAt,
+    inPerson: d['mode'] == 'IN_PERSON',
+    verificationNote: d['verificationNote'] as String?,
   );
 }
 

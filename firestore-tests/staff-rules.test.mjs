@@ -73,19 +73,27 @@ function configDoc(schoolId, branchId, { code, name, status = 'ACTIVE', createdB
   return { schoolId, branchId, name, code, description: null, status, ...audit(createdBy) };
 }
 
+// STF-01-DEF-02: every staff member has their own +91 phone (reserved below).
+const phoneFor = (staffId) => {
+  let n = 0;
+  for (const ch of staffId) n = (n * 31 + ch.charCodeAt(0)) % 100000000;
+  return `+9198${String(n).padStart(8, '0')}`;
+};
+
 function staffDoc({
   schoolId = A, branchId = NORTH, code = 'EMP-0001', departmentId = 'adm', designationId = 'teacher',
-  isTeacher = true, userId = null, status = 'ACTIVE', createdBy = 'seed',
+  isTeacher = true, userId = null, status = 'ACTIVE', createdBy = 'seed', phone = '+919999999999',
+  email = null, dateOfBirth = new Date('1990-01-01'), joiningDate = new Date('2020-06-01'),
 }) {
   return {
     schoolId, branchId,
     employeeCode: code, employeeCodeLower: code.toLowerCase(),
     firstName: 'Priya', middleName: null, lastName: 'S',
     displayName: 'Priya S', displayNameLower: 'priya s',
-    photoUrl: null, dateOfBirth: new Date('1990-01-01'), gender: 'FEMALE', bloodGroup: null,
-    phone: '9999999999', alternatePhone: null, email: null, emailLower: null,
+    photoUrl: null, dateOfBirth, gender: 'FEMALE', bloodGroup: null,
+    phone, alternatePhone: null, email, emailLower: email,
     address: null, city: null, state: null, country: null, postalCode: null,
-    joiningDate: new Date('2020-06-01'), employmentType: 'FULL_TIME',
+    joiningDate, employmentType: 'FULL_TIME',
     departmentId, designationId, isTeacher, userId, status,
     statusChangeReason: null, statusChangeDate: null, statusChangeNotes: null,
     ...audit(createdBy),
@@ -114,13 +122,22 @@ function slotDoc({ schoolId = A, branchId = NORTH, assignmentId, teacherStaffId 
   return { schoolId, branchId, assignmentId, teacherStaffId, createdAt: serverTimestamp(), createdBy };
 }
 
-/** Creates staff + its code reservation in one batch, as the app does. */
-async function createStaff(db, { staffId, code, uid, ...rest }) {
+const contactDoc = ({ schoolId = A, branchId = NORTH, staffId, kind, createdBy }) => ({
+  schoolId, branchId, staffId, kind, createdAt: serverTimestamp(), createdBy,
+});
+
+/** Creates staff + its code, phone (and email) reservations in one batch, as the app does. */
+async function createStaff(db, { staffId, code, uid, reserve = true, ...rest }) {
   const schoolId = rest.schoolId ?? A;
   const branchId = rest.branchId ?? NORTH;
+  const phone = rest.phone ?? phoneFor(staffId);
   const batch = writeBatch(db);
-  batch.set(doc(db, ...branch(schoolId, branchId), 'staff', staffId), staffDoc({ code, createdBy: uid, ...rest }));
+  batch.set(doc(db, ...branch(schoolId, branchId), 'staff', staffId), staffDoc({ code, createdBy: uid, ...rest, phone }));
   batch.set(doc(db, ...branch(schoolId, branchId), 'staffCodes', code.toLowerCase()), codeDoc({ schoolId, branchId, staffId, code, createdBy: uid }));
+  if (reserve) {
+    batch.set(doc(db, 'schools', schoolId, 'staffContacts', `p_${phone.replace(/[^0-9]/g, '')}`), contactDoc({ schoolId, branchId, staffId, kind: 'phone', createdBy: uid }));
+    if (rest.email) batch.set(doc(db, 'schools', schoolId, 'staffContacts', `e_${rest.email}`), contactDoc({ schoolId, branchId, staffId, kind: 'email', createdBy: uid }));
+  }
   return batch.commit();
 }
 
@@ -364,7 +381,12 @@ test('schoolId, branchId, createdAt/createdBy are immutable on staff', async () 
   await assertFails(updateDoc(staffRef(admin, 'staff-priya'), { createdAt: serverTimestamp(), ...meta }));
   await assertFails(updateDoc(staffRef(admin, 'staff-priya'), { phone: '1', updatedBy: 'forged', updatedAt: serverTimestamp() })); // actor must be the caller
   await assertFails(updateDoc(staffRef(admin, 'staff-priya'), { somethingNew: 1, ...meta })); // unknown field
-  await assertSucceeds(updateDoc(staffRef(admin, 'staff-priya'), { phone: '8888888888', ...meta }));
+  // STF-01-DEF-02: a new phone (stored in E.164) comes with its reservation.
+  await assertFails(updateDoc(staffRef(admin, 'staff-priya'), { phone: '8888888888', ...meta }));
+  const b = writeBatch(admin);
+  b.update(staffRef(admin, 'staff-priya'), { phone: '+918888888888', ...meta });
+  b.set(doc(admin, 'schools', A, 'staffContacts', 'p_918888888888'), contactDoc({ staffId: 'staff-priya', kind: 'phone', createdBy: 'stf-admin-a' }));
+  await assertSucceeds(b.commit());
 });
 
 test('Staff are never hard-deleted', async () => {
@@ -646,9 +668,12 @@ test('STF-01-DEF-01: a new staff member needs first and last name, date of birth
     const batch = writeBatch(admin);
     batch.set(doc(admin, ...branch(A, NORTH), 'staff', staffId), { ...staffDoc({ code, createdBy: uid }), ...over });
     batch.set(doc(admin, ...branch(A, NORTH), 'staffCodes', code.toLowerCase()), codeDoc({ staffId, code, createdBy: uid }));
+    if (typeof over.phone === 'string' && over.phone.startsWith('+')) {
+      batch.set(doc(admin, 'schools', A, 'staffContacts', `p_${over.phone.replace(/[^0-9]/g, '')}`), contactDoc({ staffId, kind: 'phone', createdBy: uid }));
+    }
     return batch.commit();
   };
-  await assertSucceeds(create('staff-q0', 'EMP-0900', { phone: '+91 98765-43210' }));
+  await assertSucceeds(create('staff-q0', 'EMP-0900', { phone: '+919876543210' }));
   const missing = [
     { firstName: '  ' }, { lastName: '' }, { dateOfBirth: null }, { gender: null }, { gender: 'X' },
     { phone: '' }, { phone: '12' }, { phone: 'call me' },
@@ -656,4 +681,42 @@ test('STF-01-DEF-01: a new staff member needs first and last name, date of birth
   for (const [i, over] of missing.entries()) {
     await assertFails(create(`staff-q${i + 1}`, `EMP-09${10 + i}`, over));
   }
+});
+
+// ---- STF-01-DEF-02 / DEF-03 ------------------------------------------------
+
+test('STF-01-DEF-03: a staff member under 18 on joining, or joining more than 3 months ahead, is refused', async () => {
+  await seedWorld();
+  const db = asUser('stf-admin-a');
+  await assertFails(createStaff(db, { staffId: 'kid', code: 'EMP-0901', uid: 'stf-admin-a', dateOfBirth: new Date('2015-01-01'), joiningDate: new Date('2026-06-01') }));
+  const ahead = new Date(Date.now() + 120 * 86400000);
+  await assertFails(createStaff(db, { staffId: 'later', code: 'EMP-0902', uid: 'stf-admin-a', joiningDate: ahead }));
+  await assertSucceeds(createStaff(db, { staffId: 'adult', code: 'EMP-0903', uid: 'stf-admin-a', dateOfBirth: new Date('2000-01-01'), joiningDate: new Date('2026-06-01') }));
+  // Editing the dates is checked the same way.
+  await assertFails(updateDoc(doc(db, ...branch(A, NORTH), 'staff', 'adult'), { dateOfBirth: new Date('2012-01-01'), updatedAt: serverTimestamp(), updatedBy: 'stf-admin-a' }));
+});
+
+test('STF-01-DEF-02: a phone or email already held by an active staff member is refused', async () => {
+  await seedWorld();
+  const db = asUser('stf-admin-a');
+  await assertSucceeds(createStaff(db, { staffId: 'priya', code: 'EMP-0801', uid: 'stf-admin-a', phone: '+919876543210', email: 'priya@school.in' }));
+  // Same phone: the reservation names Priya, so the second record cannot claim it.
+  await assertFails(createStaff(db, { staffId: 'copy', code: 'EMP-0802', uid: 'stf-admin-a', phone: '+919876543210' }));
+  await assertFails(createStaff(db, { staffId: 'copy2', code: 'EMP-0803', uid: 'stf-admin-a', phone: '+919876543211', email: 'priya@school.in' }));
+  // ...nor without any reservation, nor with an unnormalised Indian phone.
+  await assertFails(createStaff(db, { staffId: 'copy3', code: 'EMP-0804', uid: 'stf-admin-a', phone: '+919876543212', reserve: false }));
+  await assertFails(createStaff(db, { staffId: 'copy4', code: 'EMP-0805', uid: 'stf-admin-a', phone: '98765 43213' }));
+  // Another branch of the same school counts too.
+  await assertFails(createStaff(asUser('stf-admin-a'), { staffId: 'south1', code: 'EMP-0806', uid: 'stf-admin-a', branchId: SOUTH, departmentId: 'adm', phone: '+919876543210' }));
+  await assertSucceeds(createStaff(db, { staffId: 'other', code: 'EMP-0807', uid: 'stf-admin-a', phone: '+919876543299', email: 'other@school.in' }));
+});
+
+test('STF-01-DEF-02: once the holder is no longer active the phone can be taken over', async () => {
+  await seedWorld();
+  const db = asUser('stf-admin-a');
+  await assertSucceeds(createStaff(db, { staffId: 'leaver', code: 'EMP-0811', uid: 'stf-admin-a', phone: '+919811111111' }));
+  await seed(async (d) => {
+    await updateDoc(doc(d, ...branch(A, NORTH), 'staff', 'leaver'), { status: 'RESIGNED' });
+  });
+  await assertSucceeds(createStaff(db, { staffId: 'joiner', code: 'EMP-0812', uid: 'stf-admin-a', phone: '+919811111111' }));
 });

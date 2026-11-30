@@ -60,10 +60,13 @@ async function seed() {
   });
 }
 
-test('only a school admin defines school-wide years; staff read them; parents and strangers do not', async () => {
-  await assertSucceeds(setDoc(regRef(as('sy-admin'), A, 'y2027'), { ...reg(A, { name: '2027-28' }), ...audit('sy-admin') }));
-  for (const uid of ['sy-ba-n', 'sy-t', 'sy-multi', 'sy-p']) {
-    await assertFails(setDoc(regRef(as(uid), A, `x-${uid}`), { ...reg(A), ...audit(uid) }));
+// SET-01-DEF-04: a registry year must not overlap another and is at most 13
+// months long; the rules cannot see the other years, so creating and
+// archiving go ONLY through the createSchoolYear / setSchoolYearArchived
+// callables (functions/school_setup.test.js). Reads are unchanged.
+test('school-wide years are created only by the callable; staff read them; parents and strangers do not', async () => {
+  for (const uid of ['sy-admin', 'sy-ba-n', 'sy-t', 'sy-multi', 'sy-p']) {
+    await assertFails(setDoc(regRef(as(uid), A, `x-${uid}`), { ...reg(A, { name: `n-${uid}` }), ...audit(uid) }));
   }
   await assertFails(setDoc(regRef(as('sy-admin-z'), A, 'cross'), { ...reg(A), ...audit('sy-admin-z') }));
   for (const uid of ['sy-admin', 'sy-ba-n', 'sy-t', 'sy-multi']) await assertSucceeds(getDoc(regRef(as(uid), A, 'y2026')));
@@ -72,27 +75,21 @@ test('only a school admin defines school-wide years; staff read them; parents an
   await assertFails(getDoc(regRef(as('sy-admin-z'), A, 'y2026')));
 });
 
-test('registry validation: dates, name, status, extra fields, tenant', async () => {
+test('registry: an overlapping or well-formed year is refused like any client create', async () => {
   const a = as('sy-admin');
-  const ok = (id, o) => setDoc(regRef(a, A, id), { ...reg(A), ...audit('sy-admin'), ...o });
-  await assertFails(ok('v1', { endDate: D1 })); // not after start
-  await assertFails(ok('v2', { name: '' }));
-  await assertFails(ok('v3', { name: 'x'.repeat(101) }));
-  await assertFails(ok('v4', { status: 'ARCHIVED' })); // born archived
-  await assertFails(ok('v5', { schoolId: Z }));
-  await assertFails(ok('v6', { extra: 1 }));
-  await assertFails(ok('v7', { startDate: 'tomorrow' }));
-  await assertSucceeds(ok('v8', { name: 'fine' }));
+  const put = (id, o) => setDoc(regRef(a, A, id), { ...reg(A), ...audit('sy-admin'), ...o });
+  await assertFails(put('overlap', { name: '2026-27 B' })); // same dates as y2026
+  await assertFails(put('v1', { endDate: D1 }));
+  await assertFails(put('v8', { name: 'fine', startDate: Timestamp.fromDate(new Date('2030-06-01T00:00:00Z')), endDate: Timestamp.fromDate(new Date('2031-03-31T00:00:00Z')), startDateKey: '2030-06-01', endDateKey: '2031-03-31' }));
 });
 
-test('a registry year is immutable except for archiving; never deleted', async () => {
+test('a registry year cannot be changed, archived or deleted by a client', async () => {
   const a = as('sy-admin');
   await assertFails(updateDoc(regRef(a, A, 'y2026'), { name: 'renamed', updatedAt: serverTimestamp(), updatedBy: 'sy-admin' }));
   await assertFails(updateDoc(regRef(a, A, 'y2026'), { endDate: D1, updatedAt: serverTimestamp(), updatedBy: 'sy-admin' }));
-  await assertFails(updateDoc(regRef(a, A, 'y2026'), { status: 'DELETED', updatedAt: serverTimestamp(), updatedBy: 'sy-admin' }));
+  await assertFails(updateDoc(regRef(a, A, 'y2026'), { status: 'ARCHIVED', updatedAt: serverTimestamp(), updatedBy: 'sy-admin' }));
+  await assertFails(updateDoc(regRef(a, A, 'y-old'), { status: 'ACTIVE', updatedAt: serverTimestamp(), updatedBy: 'sy-admin' }));
   await assertFails(updateDoc(regRef(as('sy-ba-n'), A, 'y2026'), { status: 'ARCHIVED', updatedAt: serverTimestamp(), updatedBy: 'sy-ba-n' }));
-  await assertSucceeds(updateDoc(regRef(a, A, 'y-old'), { status: 'ACTIVE', updatedAt: serverTimestamp(), updatedBy: 'sy-admin' }));
-  await assertSucceeds(updateDoc(regRef(a, A, 'y-old'), { status: 'ARCHIVED', updatedAt: serverTimestamp(), updatedBy: 'sy-admin' }));
   await assertFails((await import('firebase/firestore')).deleteDoc(regRef(a, A, 'y2026')));
 });
 
@@ -136,20 +133,22 @@ test('a branch year cannot be invented, mismatched or built from an archived/for
   await assertFails(put('y2026', { branchId: 'north' })); // wrong branch in the body
 });
 
-test('a linked branch year keeps the school\'s name and dates; only its own status moves', async () => {
+// One current (ACTIVE) year per branch, switched in one transaction after the
+// user confirms: the updateAcademicYear callable. No client edits at all.
+test('a linked branch year is never edited by a client, not even its status', async () => {
   const d = as('sy-ba-n');
   const r = yearRef(d, A, 'north', 'y2026');
   const upd = (o) => updateDoc(r, { updatedAt: serverTimestamp(), updatedBy: 'sy-ba-n', ...o });
   await assertFails(upd({ name: 'Renamed' }));
   await assertFails(upd({ startDate: D2 }));
-  await assertFails(upd({ schoolYearId: null }));
-  await assertSucceeds(upd({ status: 'ACTIVE' }));
-  await assertSucceeds(upd({ status: 'CLOSED' }));
+  await assertFails(upd({ status: 'ACTIVE' }));
+  await assertFails(upd({ status: 'CLOSED' }));
 });
 
-test('legacy branch years stay editable', async () => {
-  const d = as('sy-ba-n');
-  await assertSucceeds(updateDoc(yearRef(d, A, 'north', 'legacy'), { name: 'Old renamed', updatedAt: serverTimestamp(), updatedBy: 'sy-ba-n' }));
+test('legacy branch years are edited only through the callable', async () => {
+  for (const uid of ['sy-ba-n', 'sy-admin']) {
+    await assertFails(updateDoc(yearRef(as(uid), A, 'north', 'legacy'), { name: 'Old renamed', updatedAt: serverTimestamp(), updatedBy: uid }));
+  }
 });
 
 test('opening a year in another school is impossible even for a school admin there', async () => {
@@ -159,30 +158,18 @@ test('opening a year in another school is impossible even for a school admin the
 });
 
 
-test('year dates are civil dates: keys must be present and match the UTC date (ACAD-1)', async () => {
-  const a = as('sy-admin');
-  const ok = (id, o) => setDoc(regRef(a, A, id), { ...reg(A), ...audit('sy-admin'), name: id, ...o });
-  // a key that disagrees with the stored date (what a local-midnight write would produce)
-  await assertFails(ok('k1', { startDateKey: '2026-05-31' }));
-  await assertFails(ok('k2', { endDateKey: '2027-04-01' }));
-  // a year without keys is no longer accepted (the old, ambiguous shape)
-  const { startDateKey, endDateKey, ...bare } = reg(A);
-  await assertFails(setDoc(regRef(a, A, 'k3'), { ...bare, ...audit('sy-admin'), name: 'k3' }));
-  // malformed keys
-  await assertFails(ok('k4', { startDateKey: '2026-6-1' }));
-  await assertSucceeds(ok('k5', {}));
-  // a branch copy must carry the registry's keys too
+test('a branch copy must carry the registry year date keys (ACAD-1)', async () => {
   const b = as('sy-ba-s');
   await assertFails(setDoc(yearRef(b, A, 'south', 'y2026'), { ...branchYear(A, 'south', { startDateKey: '2026-05-31' }), ...audit('sy-ba-s') }));
   const { startDateKey: _s, ...noKey } = branchYear(A, 'south');
   await assertFails(setDoc(yearRef(b, A, 'south', 'y2026'), { ...noKey, ...audit('sy-ba-s') }));
 });
 
-test('editing a legacy branch year: changed dates need matching keys', async () => {
+test('a legacy branch year: its dates cannot be moved by a client', async () => {
   const d = as('sy-ba-n');
   const r = yearRef(d, A, 'north', 'legacy');
   const upd = (o) => updateDoc(r, { updatedAt: serverTimestamp(), updatedBy: 'sy-ba-n', ...o });
-  await assertFails(upd({ startDate: D2 })); // date moved, no key
-  await assertFails(upd({ startDate: D2, startDateKey: '2026-06-01', endDateKey: '2027-03-31' })); // key for the old date
-  await assertSucceeds(upd({ startDate: D1, endDate: D2, startDateKey: '2026-06-01', endDateKey: '2027-03-31' })); // normalises it
+  await assertFails(upd({ startDate: D2 }));
+  await assertFails(upd({ startDate: D1, endDate: D2, startDateKey: '2026-06-01', endDateKey: '2027-03-31' }));
 });
+

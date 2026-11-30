@@ -51,6 +51,14 @@ class AttendanceSummaryCard extends StatelessWidget {
         action: 'Open attendance',
         onAction: onOpen,
       );
+    } else if (d != null && !d.isSchoolDay && d.isEmpty) {
+      // ATT-01-OBS-04: nothing is due on a holiday or weekly off.
+      body = _Message(
+        icon: Icons.beach_access_outlined,
+        text: '${d.noSchoolLabel}. No registers are due today.',
+        action: 'Open attendance',
+        onAction: onOpen,
+      );
     } else if (d == null || d.isEmpty) {
       body = _Message(
         icon: Icons.fact_check_outlined,

@@ -237,6 +237,69 @@ abstract final class LeaveBalanceMath {
 
   /// A carry-forward into a new year is capped by the type's maximum and can
   /// never be negative or exceed what was actually left.
+  /// LV-01-OBS-01 (mirrors proRatedEntitlement in functions/leave_ops.js):
+  /// full when joined on or before [startKey]; otherwise the share of whole
+  /// months left, the joining month counted, rounded down to a half day; 0
+  /// when joining after [endKey].
+  static int proRatedEntitlement({
+    required int annualUnits,
+    required String startKey,
+    required String endKey,
+    String? joiningKey,
+  }) {
+    if (annualUnits <= 0) return 0;
+    if (joiningKey == null || joiningKey.compareTo(startKey) <= 0) {
+      return annualUnits;
+    }
+    if (joiningKey.compareTo(endKey) > 0) return 0;
+    int month(String k) =>
+        int.parse(k.substring(0, 4)) * 12 + int.parse(k.substring(5, 7)) - 1;
+    final total = month(endKey) - month(startKey) + 1;
+    final left = month(endKey) - month(joiningKey) + 1;
+    if (total <= 0) return annualUnits;
+    return (annualUnits * left) ~/ total;
+  }
+
+  /// The balance a staff member has for [type] before any document exists:
+  /// the policy's figures (pro-rated for a joiner when the type says so).
+  static LeaveBalance fromPolicyFor({
+    required LeaveType type,
+    required String schoolId,
+    required String branchId,
+    required String staffId,
+    required String academicYearId,
+    required String startKey,
+    required String endKey,
+    String? joiningKey,
+  }) {
+    final base = LeaveBalance.fromPolicy(
+      schoolId: schoolId,
+      branchId: branchId,
+      staffId: staffId,
+      type: type,
+      academicYearId: academicYearId,
+      leaveYearStartKey: startKey,
+    );
+    if (!type.proRateOnJoining) return base;
+    return LeaveBalance(
+      balanceId: base.balanceId,
+      schoolId: schoolId,
+      branchId: branchId,
+      staffId: staffId,
+      typeId: type.typeId,
+      academicYearId: academicYearId,
+      leaveYearStartKey: startKey,
+      entitlementUnits: proRatedEntitlement(
+        annualUnits: type.annualEntitlementUnits ?? 0,
+        startKey: startKey,
+        endKey: endKey,
+        joiningKey: joiningKey,
+      ),
+      accrual: type.accrual,
+      exceedPolicy: type.exceedPolicy,
+    );
+  }
+
   static int carryForwardInto({
     required int closingAvailableUnits,
     required int maxCarryUnits,
@@ -277,6 +340,36 @@ class LeaveLedgerEntry {
     required this.actorName,
     this.at,
   });
+
+  /// LV-01-DEF-01: taken is −N, restored / carried +N, an adjustment its sign.
+  int get signedUnits => switch (type) {
+    LedgerEntryType.consume => -units.abs(),
+    LedgerEntryType.restore || LedgerEntryType.carryForward => units.abs(),
+    _ => units,
+  };
+
+  /// "Leave taken: −1 day".
+  String get label {
+    final s = signedUnits;
+    return '${type.displayName}: ${s < 0 ? '−' : (s > 0 ? '+' : '')}'
+        '${LeaveUnits.formatDays(s.abs())}';
+  }
+
+  /// Newest first; an entry still being written (no time yet) on top; for
+  /// the same moment the restore after the consume it undoes. Every entry is
+  /// kept: the ledger is append-only and nothing is merged or hidden.
+  static List<LeaveLedgerEntry> inOrder(Iterable<LeaveLedgerEntry> entries) {
+    final list = [...entries];
+    list.sort((a, b) {
+      if (a.at == null || b.at == null) {
+        return a.at == null ? (b.at == null ? 0 : -1) : 1;
+      }
+      final c = b.at!.compareTo(a.at!);
+      if (c != 0) return c;
+      return a.type == LedgerEntryType.restore ? -1 : 1;
+    });
+    return list;
+  }
 
   static String consumeId(String applicationId) => '${applicationId}__consume';
   static String restoreId(String applicationId) => '${applicationId}__restore';

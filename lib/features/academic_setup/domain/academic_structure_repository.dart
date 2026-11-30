@@ -1,4 +1,5 @@
 import 'academic_year.dart';
+import 'class_status_rules.dart';
 import 'class_subject_link.dart';
 import 'school_class.dart';
 import 'section.dart';
@@ -20,10 +21,22 @@ abstract class AcademicStructureRepository {
     String academicYearId,
   );
 
+  /// Saves a branch year (SET-01-DEF-04, server-checked). Making it ACTIVE
+  /// while another year is current is refused with a [ValidationFailure]
+  /// keyed `CURRENT_YEAR_EXISTS` unless [makeCurrent] (the user confirmed),
+  /// which closes the previous one in the same transaction.
   Future<void> updateAcademicYear(
     AcademicYear year, {
     required String updatedBy,
+    bool makeCurrent = false,
   });
+
+  /// What deactivating a class/section affects. Throws a [ValidationFailure]
+  /// keyed `HAS_STUDENTS` when it still has active students (SET-01-DEF-07).
+  Future<ClassImpact> classDeactivationImpact(ClassRef target);
+
+  /// (De)activates a class or section (server-checked).
+  Future<void> setClassStatus(ClassRef target, {required bool active});
 
   Stream<List<SchoolClass>> watchClasses(
     String schoolId,

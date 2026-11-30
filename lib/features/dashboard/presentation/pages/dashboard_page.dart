@@ -309,6 +309,7 @@ bool _visible(TenantContext tenant, _Shortcut item) {
 }
 
 bool _canOpen(TenantContext tenant, String path) {
+  if (!AppRoutes.shownInMenu(tenant.role, path)) return false;
   final needed = AppRoutes.requiredPermissions[path];
   return needed == null || tenant.can(needed);
 }

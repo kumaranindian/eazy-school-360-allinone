@@ -40,6 +40,8 @@ const PLAN = Object.freeze([
   { name: 'expenseReceiptCleanup', cadence: 'daily' },
   { name: 'platformStatsRollup', cadence: 'daily' },
   { name: 'auditRetention', cadence: 'daily' },
+  { name: 'applyLateFees', cadence: 'daily' },
+  { name: 'initialiseLeaveBalances', cadence: 'daily' },
 ].map(Object.freeze));
 
 const TASK_NAMES = Object.freeze(PLAN.map((t) => t.name));

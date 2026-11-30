@@ -102,8 +102,12 @@ test('a client cannot create new documents in a governance collection either (no
 
 const school = (db, id = S) => doc(db, 'schools', id);
 
-test('control: a school admin can still edit the school profile', async () => {
-  await assertSucceeds(updateDoc(school(as('gv-admin')), { name: 'Renamed', ...stamp('gv-admin') }));
+test('control: a school admin can still change the logo; profile fields only through saveSchoolProfile', async () => {
+  await assertSucceeds(updateDoc(school(as('gv-admin')), { logoUrl: 'https://example.com/logo.png', ...stamp('gv-admin') }));
+  // SET-01-DEF-05: phone, PIN, website and email are validated by the callable.
+  for (const field of [{ name: 'Renamed' }, { phone: '98765432101' }, { postalCode: '12ab' }, { website: 'not a site' }, { email: 'x@' }]) {
+    await assertFails(updateDoc(school(as('gv-admin')), { ...field, ...stamp('gv-admin') }));
+  }
 });
 
 test('a school admin cannot write any server-owned field (lifecycle, subscription, features, mirror)', async () => {

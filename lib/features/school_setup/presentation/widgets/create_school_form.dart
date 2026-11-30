@@ -57,9 +57,10 @@ class _CreateSchoolFormState extends ConsumerState<CreateSchoolForm> {
         .createSchool(
           schoolName: _schoolNameController.text.trim(),
           schoolEmail: _schoolEmailController.text.trim(),
-          schoolPhone: _schoolPhoneController.text.trim().isEmpty
-              ? null
-              : _schoolPhoneController.text.trim(),
+          schoolPhone: Validators.normalizePhone(
+            _schoolPhoneController.text,
+            countryCode: _regional.countryCode,
+          ),
           regional: _regional,
         );
 
@@ -126,7 +127,9 @@ class _CreateSchoolFormState extends ConsumerState<CreateSchoolForm> {
               labelText: 'School phone (optional)',
               prefixIcon: Icon(Icons.phone_outlined),
             ),
-            validator: Validators.phone,
+            // The one phone rule, for the country chosen below.
+            validator: (v) =>
+                Validators.phone(v, countryCode: _regional.countryCode),
             onFieldSubmitted: (_) => _submit(),
           ),
           const SizedBox(height: AppSpacing.md),

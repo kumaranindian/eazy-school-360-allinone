@@ -58,6 +58,7 @@ const TABLE = [
   ['confirmDocumentUpload', app.confirmDocumentUpload, { ...T, documentId: 'x' }, ['owner', 'ba1']],
   ['verifyDocument', app.verifyDocument, { ...T, documentId: 'x', decision: 'VERIFY' }, ['owner', 'ba1']],
   ['removeDocument', app.removeDocument, { ...T, documentId: 'x' }, ['owner', 'ba1']],
+  ['recordDocumentInPerson', app.recordDocumentInPerson, { ...T, documentType: 'BIRTH_CERTIFICATE' }, ['owner', 'ba1']],
   ['setAdmissionFee', fees.setAdmissionFee, { ...T, category: 'APPLICATION', amountMinor: 5 }, ['owner', 'ba1']],
   ['cancelAdmissionFee', fees.cancelAdmissionFee, { ...T, category: 'APPLICATION', reason: 'abc' }, ['owner', 'ba1']],
   ['waiveAdmissionFee', fees.waiveAdmissionFee, { ...T, category: 'APPLICATION', reason: 'abc' }, ['owner']],
@@ -121,7 +122,7 @@ test('coverage: every exported admission callable has a row in the table', () =>
     changeAdmissionEnquiryStatus: 'changeEnquiryStatus', scheduleAdmissionActivity: 'scheduleActivity', scheduleAdmissionVisit: 'scheduleVisit', rescheduleAdmissionActivity: 'rescheduleActivity',
     reassignAdmissionActivity: 'reassignActivity', completeAdmissionActivity: 'completeActivity', cancelAdmissionActivity: 'cancelActivity', createAdmissionApplication: 'createApplication',
     updateAdmissionApplication: 'updateApplication', submitAdmissionApplication: 'submitApplication', reviewAdmissionApplication: 'reviewApplication', decideAdmissionApplication: 'decideApplication',
-    requestAdmissionDocumentUpload: 'requestDocumentUpload', confirmAdmissionDocumentUpload: 'confirmDocumentUpload', verifyAdmissionDocument: 'verifyDocument', removeAdmissionDocument: 'removeDocument',
+    requestAdmissionDocumentUpload: 'requestDocumentUpload', confirmAdmissionDocumentUpload: 'confirmDocumentUpload', verifyAdmissionDocument: 'verifyDocument', removeAdmissionDocument: 'removeDocument', recordAdmissionDocumentInPerson: 'recordDocumentInPerson',
     setAdmissionFee: 'setAdmissionFee', cancelAdmissionFee: 'cancelAdmissionFee', waiveAdmissionFee: 'waiveAdmissionFee', recordAdmissionFeePayment: 'recordAdmissionFeePayment',
     refundAdmissionFee: 'refundAdmissionFee', convertAdmissionToStudent: 'convertToStudent', getAdmissionReport: 'getAdmissionReport',
   };

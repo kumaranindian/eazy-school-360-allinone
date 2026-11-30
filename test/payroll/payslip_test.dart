@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:eazy_school_360/core/permissions/permission.dart';
 import 'package:eazy_school_360/core/permissions/role_permissions.dart';
 import 'package:eazy_school_360/core/permissions/user_role.dart';
@@ -6,7 +9,9 @@ import 'package:eazy_school_360/core/tenant/tenant_context.dart';
 import 'package:eazy_school_360/features/fees/domain/fee_letterhead.dart';
 import 'package:eazy_school_360/features/notifications/domain/feed_item.dart';
 import 'package:eazy_school_360/features/payroll/domain/payroll.dart';
+import 'package:eazy_school_360/features/payroll/domain/payroll_preview.dart';
 import 'package:eazy_school_360/features/payroll/domain/payroll_run.dart';
+import 'package:eazy_school_360/features/payroll/domain/payslip_attendance.dart';
 import 'package:eazy_school_360/features/payroll/domain/payslip_document.dart';
 import 'package:eazy_school_360/features/payroll/presentation/widgets/payslip_pdf.dart';
 import 'package:eazy_school_360/features/users/domain/user_profile.dart';
@@ -58,6 +63,7 @@ PayslipDocument _doc({
   grossMinor: 2600000,
   deductionsMinor: deduction ? 216000 : 0,
   netMinor: deduction ? 2384000 : 2600000,
+  days: {'present': 21 - unpaid, 'absent': unpaid},
 );
 
 void main() {
@@ -203,6 +209,7 @@ void main() {
         currency: 'INR',
         paidDate: '2026-11-30',
         paymentMode: 'CASH',
+        unmarkedDays: UnmarkedDays.unpaid,
       );
       const slip = Payslip(
         row: PayslipRow(
@@ -239,6 +246,7 @@ void main() {
         warnings: [],
         baseGrossMinor: 2100000,
         unrecoveredDeductionMinor: 0,
+        days: {'present': 21},
       );
       final d = PayslipDocument.fromAdmin(
         slip,
@@ -251,6 +259,119 @@ void main() {
         ['Asha Rao', '2026-11-30', 'CASH', 2600000],
       );
       expect(d.lines.map((l) => l.name), ['Basic salary', 'Bonus']);
+      expect(d.days, {'present': 21});
+      expect(d.unmarkedPaid, isFalse);
+    });
+  });
+
+  group('the attendance table', () {
+    PayslipAttendance table(
+      Map<String, num> days, {
+      bool unmarkedPaid = true,
+      int working = 24,
+      double paid = 22.5,
+      double unpaid = 1.5,
+    }) => PayslipAttendance.from(
+      days: days,
+      unmarkedPaid: unmarkedPaid,
+      workingDays: working,
+      paidDays: paid,
+      unpaidDays: unpaid,
+    );
+
+    test('one row per status that happened, with paid and not paid days', () {
+      final a = table({
+        'present': 17,
+        'late': 2,
+        'halfDay': 1,
+        'paidLeave': 2,
+        'absent': 1,
+        'unmarked': 1,
+        'unpaidLeave': 0,
+        'notEmployed': 0,
+      });
+      expect(a.rows.map((r) => r.code), ['P', 'LT', 'HD', 'PL', 'A', 'NM']);
+      final hd = a.rows.firstWhere((r) => r.code == 'HD');
+      expect([hd.days, hd.paid, hd.notPaid], [1, 0.5, 0.5]);
+      expect(a.rows.last.label, 'Not marked (paid, school policy)');
+      expect(a.reconciles, isTrue);
+    });
+
+    test('unmarked days follow the policy the run was calculated with', () {
+      final a = table(
+        {'present': 23, 'unmarked': 1},
+        unmarkedPaid: false,
+        paid: 23,
+        unpaid: 1,
+      );
+      final nm = a.rows.last;
+      expect([nm.paid, nm.notPaid], [0, 1]);
+      expect(nm.label, 'Not marked (not paid, school policy)');
+      expect(a.reconciles, isTrue);
+    });
+
+    test('counts that do not add up to the totals are flagged, not hidden', () {
+      // an older payslip: a half-day leave on a present day was not counted
+      final a = table(
+        {'present': 23, 'unpaidLeave': 0.5},
+        paid: 23.5,
+        unpaid: 0.5,
+      );
+      expect(a.reconciles, isFalse);
+      expect(a.rows, hasLength(2));
+    });
+
+    test('no counts (an empty payslip) means no table', () {
+      expect(table(const {}).isEmpty, isTrue);
+      expect(table(const {'present': -1, 'late': double.nan}).isEmpty, isTrue);
+    });
+
+    test('the document carries the counts and the policy from the server', () {
+      final d = PayslipDocument.fromMap({
+        'workingDays': 2,
+        'paidDays': 1,
+        'unpaidDays': 1,
+        'days': {'present': 1, 'unmarked': 1, 'bogus': 'x'},
+        'unmarkedDays': 'UNPAID',
+      });
+      expect(d.days, {'present': 1, 'unmarked': 1});
+      expect(d.unmarkedPaid, isFalse);
+      expect(d.attendance.reconciles, isTrue);
+      expect(PayslipDocument.fromMap(const {}).unmarkedPaid, isTrue);
+    });
+
+    test(
+      'paid holidays and weekly offs: counted over the days in the month',
+      () {
+        final d = PayslipDocument.fromMap({
+          'workingDays': 19,
+          'totalDays': 30,
+          'paidDays': 28,
+          'unpaidDays': 2,
+          'days': {'present': 17, 'absent': 2, 'holiday': 2, 'weeklyOff': 9},
+        });
+        final a = d.attendance;
+        expect(a.rows.map((r) => r.code), ['P', 'A', 'H', 'WO']);
+        final h = a.rows.firstWhere((r) => r.code == 'H');
+        expect([h.days, h.paid, h.notPaid], [2, 2, 0]);
+        expect(a.rows.last.label, 'Weekly off (paid)');
+        expect([a.totalLabel, a.totalDays], ['Days in month', 30]);
+        expect(a.reconciles, isTrue);
+        expect(d.paidDaysLabel, 'Paid 28 of 30 days');
+      },
+    );
+
+    test('an older payslip (no totalDays) still reads as school days', () {
+      final d = PayslipDocument.fromMap({
+        'workingDays': 21,
+        'paidDays': 20,
+        'unpaidDays': 1,
+        'days': {'present': 20, 'absent': 1},
+      });
+      expect(d.totalDays, 21);
+      expect(d.paidDaysLabel, 'Paid 20 of 21 school days');
+      expect(d.attendance.totalLabel, 'School days');
+      expect(d.attendance.reconciles, isTrue);
     });
   });
 
@@ -265,6 +386,44 @@ void main() {
     }
 
     test('builds a normal payslip', () async => builds(_doc()));
+
+    test('with the school logo and the app mark', () async {
+      final png = File('assets/brand/logo_mark.png').readAsBytesSync();
+      final plain = await PayslipPdf.build(_doc());
+      final withLogos = await PayslipPdf.build(
+        _doc(),
+        logos: PayslipLogos(schoolLogo: png, appLogo: png),
+      );
+      expect(String.fromCharCodes(withLogos.take(5)), '%PDF-');
+      expect(withLogos.length, greaterThan(plain.length + 1000));
+    });
+
+    test('a logo the PDF cannot embed is left out, never a crash', () async {
+      final webp = Uint8List.fromList('RIFF0000WEBPVP8 '.codeUnits);
+      expect(PayslipLogos.embeddable(webp), isFalse);
+      expect(PayslipLogos.embeddable(null), isFalse);
+      expect(
+        PayslipLogos.embeddable(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])),
+        isTrue,
+      );
+      await builds(_doc());
+      final bytes = await PayslipPdf.build(
+        _doc(),
+        logos: PayslipLogos(schoolLogo: webp, appLogo: Uint8List(0)),
+      );
+      expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+    });
+
+    test('an older payslip whose counts do not add up still prints', () async {
+      final d = PayslipDocument.fromMap({
+        'workingDays': 21,
+        'paidDays': 20.5,
+        'unpaidDays': 0.5,
+        'days': {'present': 20, 'unpaidLeave': 0.5},
+      });
+      expect(d.attendance.reconciles, isFalse);
+      await builds(d);
+    });
 
     test(
       'with the school letterhead',

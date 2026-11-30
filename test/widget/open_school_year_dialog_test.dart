@@ -25,14 +25,15 @@ void main() {
   ) async {
     await tester.pumpWidget(_dialog(none: true));
     expect(find.byKey(const ValueKey('no-school-years')), findsOneWidget);
-    expect(find.textContaining('No school years exist yet'), findsOneWidget);
-    expect(find.text('Go to School years'), findsOneWidget);
+    expect(find.text('No school years yet'), findsOneWidget);
+    expect(find.byKey(const ValueKey('add-school-year-link')), findsOneWidget);
+    expect(find.text('Add a school year'), findsOneWidget);
     expect(find.textContaining('already open'), findsNothing);
   });
 
   testWidgets('all years open here: says that', (tester) async {
     await tester.pumpWidget(_dialog(none: false));
     expect(find.textContaining('already open here'), findsOneWidget);
-    expect(find.text('Go to School years'), findsNothing);
+    expect(find.text('Add a school year'), findsNothing);
   });
 }
