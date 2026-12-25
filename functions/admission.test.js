@@ -195,6 +195,12 @@ test('validation: required fields, dates, sources and class/year restrictions', 
   assert.strictEqual(await bad({ student: { firstName: '' } }), 'INVALID_ARGUMENT');
   assert.strictEqual(await bad({ student: { firstName: 'A', dateOfBirth: '2099-01-01' } }), 'INVALID_ARGUMENT');
   assert.strictEqual(await bad({ student: { firstName: 'A', dateOfBirth: '2020-02-31' } }), 'INVALID_ARGUMENT');
+  // Date of birth and gender are required on every enquiry.
+  const noDob = await create(db, 'adminA', { enquiry: enquiry({ student: { firstName: 'A', gender: 'MALE' } }) });
+  assert.deepStrictEqual([noDob.error, noDob.keys], ['INVALID_ARGUMENT', ['student.dateOfBirth']]);
+  const noGender = await create(db, 'adminA', { enquiry: enquiry({ student: { firstName: 'A', dateOfBirth: '2020-05-01' } }) });
+  assert.deepStrictEqual([noGender.error, noGender.keys], ['INVALID_ARGUMENT', ['student.gender']]);
+  assert.match(noGender.reason, /Gender/);
   assert.strictEqual(await bad({ source: 'Carrier pigeon' }), 'INVALID_ARGUMENT');
   assert.strictEqual(await bad({ interestedClassId: 'c9' }), 'INVALID_ARGUMENT');
   assert.strictEqual(await bad({ academicYearId: 'ay9' }), 'INVALID_ARGUMENT');
@@ -222,7 +228,7 @@ test('possible duplicates (same mobile, name, date of birth, year) are flagged, 
   const second = await create(db, 'adminA', { enquiry: enquiry({ guardians: [{ name: 'Meena', phone: '098765 43210' }] }) });
   assert.deepStrictEqual(second.result.duplicateOf, [first.result.id]);
   assert.ok(doc(db, second.result.id), 'the second enquiry still exists');
-  const sameMobileOtherChild = await create(db, 'adminA', { enquiry: enquiry({ student: { firstName: 'Ravi', lastName: 'Nair', dateOfBirth: '2019-01-01' } }) });
+  const sameMobileOtherChild = await create(db, 'adminA', { enquiry: enquiry({ student: { firstName: 'Ravi', lastName: 'Nair', dateOfBirth: '2019-01-01', gender: 'MALE' } }) });
   assert.deepStrictEqual(sameMobileOtherChild.result.duplicateOf, []);
 });
 
@@ -309,7 +315,7 @@ const withGrade1 = () => seed({
 
 test('ADM-01-DEF-01: a child born today is refused for Grade 1', async () => {
   const db = fakeDb(withGrade1());
-  const r = await create(db, 'adminA', { enquiry: enquiry({ student: { firstName: 'Asha', dateOfBirth: '2026-11-07' } }) });
+  const r = await create(db, 'adminA', { enquiry: enquiry({ student: { firstName: 'Asha', dateOfBirth: '2026-11-07', gender: 'FEMALE' } }) });
   assert.strictEqual(r.error, 'INVALID_ARGUMENT');
   assert.deepStrictEqual(r.keys, ['student.dateOfBirth']);
   assert.match(r.reason, /at least 2 years old \(born on or before 07\/11\/2024\)/);
@@ -317,7 +323,7 @@ test('ADM-01-DEF-01: a child born today is refused for Grade 1', async () => {
 
 test('ADM-01-DEF-01: outside the class band needs an override reason, which is stored', async () => {
   const db = fakeDb(withGrade1());
-  const young = enquiry({ student: { firstName: 'Asha', dateOfBirth: '2023-01-10' } });
+  const young = enquiry({ student: { firstName: 'Asha', dateOfBirth: '2023-01-10', gender: 'FEMALE' } });
   const r = await create(db, 'adminA', { enquiry: young });
   assert.strictEqual(r.error, 'FAILED_PRECONDITION');
   assert.deepStrictEqual(r.keys, ['AGE_OUT_OF_RANGE']);

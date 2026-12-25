@@ -10,7 +10,7 @@ Absent document = defaults with `enabled: false`.
 
 ## `branches/{b}/admissionEnquiries/{id}`
 `schoolId, branchId, enquiryNumber ("ENQ-2026-00001"), enquiryDate (yyyy-mm-dd, school time zone),
-student{firstName,lastName,dateOfBirth,gender}, studentName, studentNameLower, academicYearId,
+student{firstName,lastName,dateOfBirth,gender} (date of birth and gender required since 2026-12; older enquiries may lack them), studentName, studentNameLower, academicYearId,
 interestedClassId, source, guardians[{name,relationship,phone,alternatePhone,email,primary}]
 (phones normalised to digits, last 10), primaryPhone, primaryGuardianName, address{line1,city,state,country},
 previousSchool, previousClass, specialRequirements, remarks (internal), nextFollowUpDate,
@@ -102,7 +102,8 @@ series (no separate numbering, no payment gateway):
 `branches/{b}/admissionConversions/{enquiryId}` — written once, by `convertAdmissionToStudent`, in the same
 transaction as everything it creates. It is the idempotency key and the audit record: `studentId`,
 `admissionNumber`, `academicYearId/classId/sectionId`, `parentIds`, a per-category fee snapshot (`fees`, `feeNetPaidMinor`,
-`feeBalanceMinor`, `acceptedOutstandingFees`), `convertedBy`, `convertedAt`.
+`feeBalanceMinor`, `acceptedOutstandingFees`), `filledAtConversion` (`dateOfBirth` / `gender` supplied at conversion for an older
+record that lacked them; empty otherwise), `convertedBy`, `convertedAt`.
 Created in the same transaction, in the exact shape the existing admission form and parent screens write:
 `students/s_{enquiryId}` (+ `admissionEnquiryId`), `students/{id}/academicRecords/r_{enquiryId}`,
 `admissionNumbers/{key}` (the reservation the rules and `admitStudent` use), `parents/{id}` (reused by mobile, else

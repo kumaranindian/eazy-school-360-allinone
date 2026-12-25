@@ -184,7 +184,7 @@ test('application numbers are consecutive and distinct under concurrency', async
   const storage = fakeStorage();
   const ids = [];
   for (let n = 0; n < 4; n++) {
-    const made = await a.createEnquiry(ctx(db, storage), 'adminA', undefined, { schoolId: 'sA', branchId: 'b1', enquiry: input({ student: { firstName: `Kid${n}`, lastName: 'X', dateOfBirth: '2020-05-01' }, guardians: [{ name: 'Parent X', phone: `98765432${10 + n}` }] }) });
+    const made = await a.createEnquiry(ctx(db, storage), 'adminA', undefined, { schoolId: 'sA', branchId: 'b1', enquiry: input({ student: { firstName: `Kid${n}`, lastName: 'X', dateOfBirth: '2020-05-01', gender: 'FEMALE' }, guardians: [{ name: 'Parent X', phone: `98765432${10 + n}` }] }) });
     await a.changeEnquiryStatus(ctx(db, storage), 'adminA', undefined, base(made.result.id, { status: 'INTERESTED' }));
     ids.push(made.result.id);
   }
@@ -221,7 +221,7 @@ test('editing a draft keeps the enquiry intact; locked after submission; stale r
   const { db, storage, id } = await setup();
   await create(db, storage, id);
   const edit = (over = {}, extra = {}) => f.updateApplication(C(db, storage), 'adminA', undefined, base(id, { application: input({ submissionNotes: 'Sibling already studies here', ...over }), ...extra }));
-  const r = await edit({ student: { firstName: 'Asha', lastName: 'Nair-Menon', dateOfBirth: '2020-05-01' }, previousSchool: 'Tiny Tots' });
+  const r = await edit({ student: { firstName: 'Asha', lastName: 'Nair-Menon', dateOfBirth: '2020-05-01', gender: 'FEMALE' }, previousSchool: 'Tiny Tots' });
   assert.deepStrictEqual(r.result, { revision: 2 });
   const d = app(db, id);
   assert.deepStrictEqual([d.studentName, d.previousSchool, d.submissionNotes], ['Asha Nair-Menon', 'Tiny Tots', 'Sibling already studies here']);
@@ -244,6 +244,11 @@ test('submitting needs the essentials, then moves the application and the enquir
   assert.match(r.reason, /date of birth/);
   assert.strictEqual(app(db, id).status, 'DRAFT');
   app(db, id).student.dateOfBirth = '2020-05-01';
+  app(db, id).student.gender = null;
+  const noGender = await submit(db, storage, id);
+  assert.strictEqual(noGender.error, 'INVALID_ARGUMENT');
+  assert.deepStrictEqual(noGender.keys, ['gender']);
+  app(db, id).student.gender = 'FEMALE';
   const ok = await submit(db, storage, id);
   assert.strictEqual(ok.result.status, 'SUBMITTED');
   assert.strictEqual(app(db, id).status, 'SUBMITTED');
@@ -450,7 +455,7 @@ test('confirming refuses a file whose bytes are not the declared format, and del
 test('a document belongs to one enquiry: it cannot be confirmed or verified through another', async () => {
   const w = await setup();
   await create(w.db, w.storage, w.id);
-  const made = await a.createEnquiry(C(w.db, w.storage), 'adminA', undefined, { schoolId: 'sA', branchId: 'b1', enquiry: input({ student: { firstName: 'Ravi', lastName: 'Menon', dateOfBirth: '2019-01-01' }, guardians: [{ name: 'X Menon', phone: '9123456780' }] }) });
+  const made = await a.createEnquiry(C(w.db, w.storage), 'adminA', undefined, { schoolId: 'sA', branchId: 'b1', enquiry: input({ student: { firstName: 'Ravi', lastName: 'Menon', dateOfBirth: '2019-01-01', gender: 'MALE' }, guardians: [{ name: 'X Menon', phone: '9123456780' }] }) });
   await a.changeEnquiryStatus(C(w.db, w.storage), 'adminA', undefined, base(made.result.id, { status: 'INTERESTED' }));
   await create(w.db, w.storage, made.result.id);
   const d = await addDocument(w.db, w.storage, w.id);

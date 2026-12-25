@@ -113,9 +113,46 @@ test('placement must exist; date of birth and gender must be known', async () =>
   assert.equal((await c.convertToStudent(ctx(db), 'adminA', undefined, req({ classId: '' }))).error, 'INVALID_ARGUMENT');
   const noDob = fakeDb(seed({}, { student: { firstName: 'Asha', lastName: 'Nair' } }));
   noDob.store.get(`${B}/admissionEnquiries/e1`).student = { firstName: 'Asha' };
-  assert.equal((await c.convertToStudent(ctx(noDob), 'adminA', undefined, req())).error, 'FAILED_PRECONDITION');
+  const missing = await c.convertToStudent(ctx(noDob), 'adminA', undefined, req());
+  assert.equal(missing.error, 'INVALID_ARGUMENT');
+  assert.deepEqual(missing.keys.sort(), ['dateOfBirth', 'gender']);
+  assert.equal(count(noDob, `${B}/students/`), 0);
   assert.ok((await c.convertToStudent(ctx(noDob), 'adminA', undefined, req({ dateOfBirth: '2020-01-01', gender: 'MALE' }))).result);
   assert.equal(count(db, `${B}/students/`), 0);
+});
+
+test('fallback: details filled at conversion are used, recorded and written back', async () => {
+  const db = fakeDb(seed({ student: { firstName: 'Asha', lastName: 'Nair' } }, { student: { firstName: 'Asha', lastName: 'Nair' } }));
+  // Only the missing one is asked for: gender alone is not enough.
+  const half = await c.convertToStudent(ctx(db), 'adminA', undefined, req({ gender: 'FEMALE' }));
+  assert.deepEqual(half.keys, ['dateOfBirth']);
+  assert.ok((await c.convertToStudent(ctx(db), 'adminA', undefined, req({ dateOfBirth: '2020-03-04', gender: 'FEMALE' }))).result);
+  const s = get(db, `${B}/students/s_e1`);
+  assert.equal(s.gender, 'FEMALE');
+  assert.equal(s.dateOfBirth.toISOString().slice(0, 10), '2020-03-04');
+  assert.deepEqual(get(db, `${B}/admissionConversions/e1`).filledAtConversion, ['dateOfBirth', 'gender']);
+  assert.equal(get(db, `${B}/admissionApplications/e1`).student.dateOfBirth, '2020-03-04');
+  assert.equal(get(db, `${B}/admissionApplications/e1`).student.lastName, 'Nair');
+  assert.equal(get(db, `${B}/admissionEnquiries/e1`).student.gender, 'FEMALE');
+});
+
+test('fallback order: the application, then the enquiry, then the conversion input', async () => {
+  // The application has the date of birth; only the enquiry has the gender.
+  const db = fakeDb(seed({ student: { firstName: 'Asha', gender: 'FEMALE' } }, { student: { firstName: 'Asha', lastName: 'Nair', dateOfBirth: '2020-05-01' } }));
+  // Values already on record are not replaced by what the dialog sends.
+  assert.ok((await c.convertToStudent(ctx(db), 'adminA', undefined, req({ dateOfBirth: '2019-01-01', gender: 'MALE' }))).result);
+  const s = get(db, `${B}/students/s_e1`);
+  assert.equal(s.dateOfBirth.toISOString().slice(0, 10), '2020-05-01');
+  assert.equal(s.gender, 'FEMALE');
+  assert.deepEqual(get(db, `${B}/admissionConversions/e1`).filledAtConversion, []);
+  assert.deepEqual(c.recordedDetails(undefined, undefined), { dateOfBirth: null, gender: null });
+});
+
+test('a complete record is converted without anything extra', async () => {
+  const db = fakeDb(seed());
+  assert.ok((await c.convertToStudent(ctx(db), 'adminA', undefined, req())).result);
+  assert.deepEqual(get(db, `${B}/admissionConversions/e1`).filledAtConversion, []);
+  assert.equal(get(db, `${B}/admissionApplications/e1`).updatedBy, undefined);
 });
 
 test('outstanding fees block conversion unless accepted; the carry-over is recorded', async () => {

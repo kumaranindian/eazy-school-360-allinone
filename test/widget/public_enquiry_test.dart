@@ -105,6 +105,12 @@ Future<void> _fill(WidgetTester tester, {bool consent = true}) async {
 
   await pick('Academic year *', '2026-27');
   await pick('Class *', 'Class 2');
+  await pick('Gender *', 'Female');
+  // Date of birth: open the picker and accept its initial date.
+  await tester.tap(find.widgetWithText(TextFormField, 'Date of birth *'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('OK'));
+  await tester.pumpAndSettle();
   if (consent) {
     await tester.tap(find.byType(CheckboxListTile));
     await tester.pumpAndSettle();
@@ -141,6 +147,8 @@ void main() {
     await tester.tap(find.text('Send enquiry'));
     await tester.pumpAndSettle();
     expect(find.text('Enter the first name'), findsOneWidget);
+    expect(find.text('Choose the date of birth'), findsOneWidget);
+    expect(find.text('Choose the gender'), findsOneWidget);
     expect(find.text('Choose the academic year'), findsOneWidget);
     expect(find.text('Enter a valid mobile number'), findsOneWidget);
     expect(repo.sent, isEmpty);

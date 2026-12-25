@@ -199,6 +199,14 @@ Future<void> _fillValidForm(WidgetTester tester) async {
   await pick('Academic year *', '2026-27');
   await pick('Interested class *', 'Class 5');
   await pick('Source *', 'Walk-in');
+  await pick('Gender *', 'Female');
+  // Date of birth: open the picker and accept its (in-range) initial date.
+  final dob = find.text('Date of birth *');
+  await tester.ensureVisible(dob);
+  await tester.tap(dob);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('OK'));
+  await tester.pumpAndSettle();
 }
 
 /// A school date [days] from today (the page uses the same clock).
@@ -471,6 +479,8 @@ void main() {
       expect(repo.created, hasLength(1));
       final sent = repo.created.single.input;
       expect(sent.firstName, 'Asha');
+      expect(sent.gender, 'FEMALE');
+      expect(sent.dateOfBirth, isNotNull);
       expect(sent.academicYearId, 'y1');
       expect(sent.interestedClassId, 'c5');
       expect(sent.source, 'Walk-in');
@@ -3047,6 +3057,10 @@ void main() {
       ApplicationStatus status = ApplicationStatus.approved,
       List<AdmissionFee> fees = const [],
       AdmissionConversion? conversion,
+      String? appDob = '2020-05-01',
+      String? appGender = 'FEMALE',
+      String? enquiryDob = '2020-05-01',
+      String? enquiryGender = 'FEMALE',
     }) async {
       final repo = await _pump(
         tester,
@@ -3055,9 +3069,21 @@ void main() {
         size: _tall,
         repo:
             FakeAdmissionRepository(
-                enquiries: [fakeEnquiry('1', status: AdmissionStatus.approved)],
+                enquiries: [
+                  fakeEnquiry(
+                    '1',
+                    status: AdmissionStatus.approved,
+                    dateOfBirth: enquiryDob,
+                    gender: enquiryGender,
+                  ),
+                ],
               )
-              ..application = fakeApplication('1', status: status)
+              ..application = fakeApplication(
+                '1',
+                status: status,
+                dateOfBirth: appDob,
+                gender: appGender,
+              )
               ..fees = [...fees]
               ..conversion = conversion,
       );
@@ -3097,8 +3123,152 @@ void main() {
       expect(repo.conversions.single.classId, 'c5');
       expect(repo.conversions.single.sectionId, 'secA');
       expect(repo.conversions.single.rollNumber, '12');
+      // A complete record: nothing extra is asked for or sent.
+      expect(repo.conversions.single.dateOfBirth, isNull);
+      expect(repo.conversions.single.gender, isNull);
       expect(find.text('Converted to student'), findsOneWidget);
       expect(find.text('ADM-0001'), findsOneWidget);
+    });
+
+    Future<void> pickSection(WidgetTester tester) async {
+      await tester.tap(
+        find.widgetWithText(DropdownButtonFormField<String>, 'Section *'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A').last);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a complete record shows no date of birth or gender fields', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(_btn('Convert to student'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('conversion-missing-details')), findsNothing);
+      expect(find.byKey(const Key('conversion-dob')), findsNothing);
+      expect(find.byKey(const Key('conversion-gender')), findsNothing);
+    });
+
+    testWidgets(
+      'fallback: missing date of birth and gender are asked for and sent',
+      (tester) async {
+        final repo = await open(
+          tester,
+          appDob: null,
+          appGender: null,
+          enquiryDob: null,
+          enquiryGender: null,
+        );
+        await tester.tap(_btn('Convert to student'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('conversion-missing-details')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('no date of birth or gender'), findsOne);
+        await pickSection(tester);
+        await tester.tap(find.text('Convert').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Enter the date of birth.'), findsOneWidget);
+        expect(repo.conversions, isEmpty);
+
+        await tester.tap(find.byKey(const Key('conversion-dob')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Convert').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Choose the gender.'), findsOneWidget);
+        expect(repo.conversions, isEmpty);
+
+        await tester.tap(find.byKey(const Key('conversion-gender')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Male').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Convert').last);
+        await tester.pumpAndSettle();
+        expect(repo.conversions, hasLength(1));
+        expect(repo.conversions.single.gender, 'MALE');
+        expect(repo.conversions.single.dateOfBirth, isNotNull);
+        expect(find.text('Converted to student'), findsOneWidget);
+      },
+    );
+
+    testWidgets('fallback: only the missing detail is asked for', (
+      tester,
+    ) async {
+      final repo = await open(tester, appGender: null, enquiryGender: null);
+      await tester.tap(_btn('Convert to student'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('conversion-dob')), findsNothing);
+      expect(find.byKey(const Key('conversion-gender')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('conversion-gender')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Female').last);
+      await tester.pumpAndSettle();
+      await pickSection(tester);
+      await tester.tap(find.text('Convert').last);
+      await tester.pumpAndSettle();
+      expect(repo.conversions.single.gender, 'FEMALE');
+      expect(
+        repo.conversions.single.dateOfBirth,
+        isNull,
+        reason: 'the date of birth on record is never replaced',
+      );
+    });
+
+    testWidgets('fallback: a detail on the enquiry is not asked for again', (
+      tester,
+    ) async {
+      await open(tester, appDob: null, appGender: null);
+      await tester.tap(_btn('Convert to student'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('conversion-missing-details')), findsNothing);
+    });
+
+    testWidgets(
+      'fallback: when the server reports a missing detail, it is asked for',
+      (tester) async {
+        final repo = await open(tester);
+        repo.failNextConversion = const ValidationFailure(
+          'Gender: is required to create the student',
+          keys: ['gender'],
+        );
+        await tester.tap(_btn('Convert to student'));
+        await tester.pumpAndSettle();
+        await pickSection(tester);
+        await tester.enterText(find.byType(TextField).last, '9');
+        await tester.tap(find.text('Convert').last);
+        await tester.pumpAndSettle();
+        // The dialog is shown again with the gender, keeping the section.
+        expect(find.byKey(const Key('conversion-gender')), findsOneWidget);
+        expect(find.byKey(const Key('conversion-dob')), findsNothing);
+        await tester.tap(find.byKey(const Key('conversion-gender')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Other').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Convert').last);
+        await tester.pumpAndSettle();
+        expect(repo.conversions.single.gender, 'OTHER');
+        expect(repo.conversions.single.sectionId, 'secA');
+        expect(repo.conversions.single.rollNumber, '9');
+        expect(find.text('Converted to student'), findsOneWidget);
+      },
+    );
+
+    testWidgets('the converted card says what was added at conversion', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        conversion: const AdmissionConversion(
+          studentId: 's_1',
+          admissionNumber: 'ADM-0042',
+          filledAtConversion: ['dateOfBirth', 'gender'],
+        ),
+      );
+      expect(find.text('Date of birth, Gender'), findsOneWidget);
     });
 
     testWidgets('unpaid fees need an explicit confirmation', (tester) async {

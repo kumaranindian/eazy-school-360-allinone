@@ -246,6 +246,7 @@ function submissionProblems(app) {
   const problems = {};
   if (!app.student || !app.student.firstName) problems.student = 'the student\'s name is required';
   if (!app.student || !app.student.dateOfBirth) problems.dateOfBirth = 'the date of birth is required';
+  if (!app.student || !app.student.gender) problems.gender = 'the gender is required';
   if (!app.academicYearId) problems.academicYearId = 'the academic year is required';
   if (!app.classId) problems.classId = 'the class is required';
   const g = (app.guardians || [])[0];

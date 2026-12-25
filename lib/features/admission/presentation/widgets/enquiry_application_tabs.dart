@@ -202,6 +202,7 @@ class _ApplicationTabState extends ConsumerState<ApplicationTab> {
         if (a == null) return _noApplication(busy);
         return _Application(
           application: a,
+          enquiry: widget.enquiry,
           keyData: _k,
           settings: widget.settings,
           canDecide: canDecide,
@@ -254,6 +255,7 @@ class _ApplicationTabState extends ConsumerState<ApplicationTab> {
 }
 
 class _Application extends ConsumerWidget {
+  final AdmissionEnquiry enquiry;
   final AdmissionApplication application;
   final EnquiryKey keyData;
   final AdmissionSettings settings;
@@ -266,6 +268,7 @@ class _Application extends ConsumerWidget {
   final VoidCallback onComment;
 
   const _Application({
+    required this.enquiry,
     required this.application,
     required this.keyData,
     required this.settings,
@@ -441,6 +444,7 @@ class _Application extends ConsumerWidget {
         if (a.status == ApplicationStatus.approved) ...[
           const SizedBox(height: 12),
           ConversionCard(
+            enquiry: enquiry,
             application: a,
             keyData: keyData,
             canConvert: canDecide,

@@ -47,6 +47,19 @@ function splitName(name) {
   return { firstName: parts[0], middleName: parts.length > 2 ? parts.slice(1, -1).join(' ') : null, lastName: parts[parts.length - 1] };
 }
 
+/**
+ * The date of birth and gender already on record: the application's, else the
+ * enquiry's. Null for whichever neither has (the conversion must supply it).
+ */
+function recordedDetails(appStudent, enquiryStudent) {
+  const s = appStudent || {};
+  const e = enquiryStudent || {};
+  return {
+    dateOfBirth: s.dateOfBirth || e.dateOfBirth || null,
+    gender: s.gender || e.gender || null,
+  };
+}
+
 /** Validates what the admin chooses at conversion. Returns { errors } or { value }. */
 function validateConversion(input, { today }) {
   const errors = {};
@@ -138,10 +151,18 @@ async function convertToStudent(ctx, uid, token, data) {
     const section = await tx.get(b.collection('academicYears').doc(v.academicYearId).collection('classes').doc(v.classId).collection('sections').doc(v.sectionId));
     if (!section.exists) return { error: 'FAILED_PRECONDITION', reason: 'the section does not belong to the selected class and academic year' };
 
-    const dateOfBirth = v.dateOfBirth || (app.student && app.student.dateOfBirth) || null;
-    const gender = v.gender || (app.student && app.student.gender) || null;
-    if (!dateOfBirth) return { error: 'FAILED_PRECONDITION', reason: 'the date of birth is required to create the student' };
-    if (!gender) return { error: 'FAILED_PRECONDITION', reason: 'the gender is required to create the student' };
+    // Fallback for records saved before date of birth and gender were required:
+    // the approved application wins, then the enquiry, then what the admin
+    // fills in at conversion. Anything still missing is reported by field.
+    const known = recordedDetails(app.student, e.student);
+    const dateOfBirth = known.dateOfBirth || v.dateOfBirth;
+    const gender = known.gender || v.gender;
+    const missing = {};
+    if (!dateOfBirth) missing.dateOfBirth = 'is required to create the student';
+    if (!gender) missing.gender = 'is required to create the student';
+    if (Object.keys(missing).length) return a.invalidFields(missing);
+    const filled = { dateOfBirth: !known.dateOfBirth, gender: !known.gender };
+    const filledAtConversion = Object.keys(filled).filter((k) => filled[k]);
     // STU-01-DEF-03: the class age band of the class the child is placed in.
     const age = await a.enquiryAgeCheck(db, { schoolId, branchId, uid, today, dobKey: dateOfBirth, academicYearId: v.academicYearId, classId: v.classId, firstName: (app.student || {}).firstName, overrideReason: data.conversion && data.conversion.ageOverrideReason, previous: app.ageCheck });
     if (age.error) return age;
@@ -251,12 +272,19 @@ async function convertToStudent(ctx, uid, token, data) {
       academicYearId: v.academicYearId, classId: v.classId, sectionId: v.sectionId, parentIds,
       fees: feeDocs.map((f) => ({ category: f.data.category, amountMinor: f.data.amountMinor, netPaidMinor: fees.netPaid(f.data), balanceMinor: fees.balanceOf(f.data), status: f.data.status, receiptNumber: f.data.lastReceiptNumber || null })),
       feeNetPaidMinor: feeSummary.netPaidMinor, feeBalanceMinor: feeSummary.balanceMinor, acceptedOutstandingFees: balance > 0,
+      filledAtConversion,
       convertedBy: uid, convertedAt: now,
     });
-    tx.update(enquiry.ref, { studentId, admissionNumber });
+    // Details supplied at conversion are written back, so the application, the
+    // enquiry and the student all say the same thing afterwards.
+    const backfill = filledAtConversion.length ? { student: { ...(e.student || {}), dateOfBirth, gender } } : {};
+    if (filledAtConversion.length) {
+      tx.update(b.collection('admissionApplications').doc(enquiryId), { student: { ...(app.student || {}), dateOfBirth, gender }, updatedAt: now, updatedBy: uid });
+    }
+    tx.update(enquiry.ref, { studentId, admissionNumber, ...backfill });
     a.applyStatus(tx, ctx, enquiry, { to: 'ADMISSION_CONFIRMED', reason: `Converted to student ${admissionNumber}`, uid });
     return { result: { studentId, admissionNumber, parentIds, duplicate: false } };
   }, { maxAttempts: 10 });
 }
 
-module.exports = { convertToStudent, validateConversion, sequenceOf, relationshipOf, splitName, studentIdOf, formatAdm };
+module.exports = { convertToStudent, validateConversion, recordedDetails, sequenceOf, relationshipOf, splitName, studentIdOf, formatAdm };

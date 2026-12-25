@@ -199,15 +199,18 @@ class _EnquiryFormState extends ConsumerState<_EnquiryForm> {
             readOnly: true,
             onTap: _pickDob,
             decoration: const InputDecoration(
-              labelText: 'Date of birth',
+              labelText: 'Date of birth *',
               suffixIcon: Icon(Icons.calendar_today_outlined),
             ),
+            validator: (v) =>
+                (v ?? '').trim().isEmpty ? 'Choose the date of birth' : null,
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             value: _gender,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Gender'),
+            decoration: const InputDecoration(labelText: 'Gender *'),
+            validator: (v) => v == null ? 'Choose the gender' : null,
             items: const [
               DropdownMenuItem(value: 'FEMALE', child: Text('Female')),
               DropdownMenuItem(value: 'MALE', child: Text('Male')),

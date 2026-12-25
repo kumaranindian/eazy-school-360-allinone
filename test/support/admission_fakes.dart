@@ -27,6 +27,8 @@ AdmissionEnquiry fakeEnquiry(
   String? nextFollowUp,
   int activityCount = 0,
   int openActivityCount = 0,
+  String? dateOfBirth = '2020-05-01',
+  String? gender = 'FEMALE',
 }) => AdmissionEnquiry.fromMap(id, {
   'schoolId': 'school-1',
   'branchId': 'main',
@@ -35,7 +37,8 @@ AdmissionEnquiry fakeEnquiry(
   'student': {
     'firstName': first,
     'lastName': last,
-    'dateOfBirth': '2020-05-01',
+    'dateOfBirth': dateOfBirth,
+    'gender': gender,
   },
   'academicYearId': yearId,
   'interestedClassId': classId,
@@ -88,6 +91,8 @@ AdmissionApplication fakeApplication(
   int revision = 1,
   String number = 'APP-2026-00001',
   String? decisionComment,
+  String? dateOfBirth = '2020-05-01',
+  String? gender = 'FEMALE',
 }) => AdmissionApplication.fromMap(enquiryId, {
   'schoolId': 'school-1',
   'branchId': 'main',
@@ -98,8 +103,8 @@ AdmissionApplication fakeApplication(
   'student': {
     'firstName': 'Asha',
     'lastName': 'Nair',
-    'dateOfBirth': '2020-05-01',
-    'gender': 'FEMALE',
+    'dateOfBirth': dateOfBirth,
+    'gender': gender,
   },
   'academicYearId': 'y1',
   'classId': 'c5',
@@ -179,6 +184,9 @@ class FakeAdmissionRepository implements AdmissionRepository {
   final List<({String id, String? to})> assigned = [];
   final List<AdmissionSettings> savedSettings = [];
   Object? failWith;
+
+  /// Thrown by the next [convertToStudent] only (then cleared).
+  Object? failNextConversion;
 
   AdmissionApplication? application;
   List<AdmissionDocument> documents = [];
@@ -701,6 +709,11 @@ class FakeAdmissionRepository implements AdmissionRepository {
     required ConversionInput input,
   }) async {
     if (failWith != null) throw failWith!;
+    final once = failNextConversion;
+    if (once != null) {
+      failNextConversion = null;
+      throw once;
+    }
     conversions.add(input);
     conversion = const AdmissionConversion(
       studentId: 's_1',

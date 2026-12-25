@@ -468,11 +468,16 @@ class _EnquiryFormPageState extends ConsumerState<EnquiryFormPage> {
                                           now.month,
                                           now.day,
                                         ),
+                                        // Needed to create the student later.
+                                        required: true,
                                       ),
                                       DropdownButtonFormField<String>(
                                         value: _gender,
+                                        validator: (v) => v == null
+                                            ? 'Gender is required'
+                                            : null,
                                         decoration: const InputDecoration(
-                                          labelText: 'Gender',
+                                          labelText: 'Gender *',
                                         ),
                                         items: const [
                                           DropdownMenuItem(

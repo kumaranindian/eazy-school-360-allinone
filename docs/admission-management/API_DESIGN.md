@@ -28,7 +28,7 @@ Applications and documents (phase 6) — same caller rule (school admin; branch 
 |---|---|---|
 | `createAdmissionApplication` | `{schoolId, branchId, enquiryId}` | `{id, applicationNumber, duplicate}` — enquiry must be Interested / Visit scheduled / Visit completed |
 | `updateAdmissionApplication` | `{…, application{…}, baseRevision?}` | `{revision}` — DRAFT only |
-| `submitAdmissionApplication` | `{…, baseRevision?}` | DRAFT → SUBMITTED; enquiry → APPLICATION_SUBMITTED (needs name, date of birth, year, class, a guardian with a mobile) |
+| `submitAdmissionApplication` | `{…, baseRevision?}` | DRAFT → SUBMITTED; enquiry → APPLICATION_SUBMITTED (needs name, date of birth, gender, year, class, a guardian with a mobile) |
 | `reviewAdmissionApplication` | `{…, action: START\|COMMENT, comment?}` | START: SUBMITTED → UNDER_REVIEW (enquiry → UNDER_REVIEW); COMMENT: internal note |
 | `decideAdmissionApplication` | `{…, decision: APPROVE\|REJECT, comment?}` | **School admin only, or a branch admin when the school allows it.** APPROVE needs every required document VERIFIED; REJECT needs a comment and closes the enquiry and its follow-ups |
 | `requestAdmissionDocumentUpload` | `{…, document{type,fileName,contentType,sizeBytes}, requestId?}` | `{id, storagePath}` — records an UPLOADING document (≤5 MB; PDF/JPEG/PNG/WebP; photographs images only; ≤40 per application) |
@@ -69,6 +69,9 @@ All are callables (`functions/admission_fees.js`), `{schoolId, branchId, enquiry
 → `{studentId, admissionNumber, parentIds, duplicate}`. Caller must hold the approval authority (school admin, or branch
 admin when `branchAdminsMayApprove`). Refused unless the enquiry and application are both APPROVED, the section exists
 in the class and year, date of birth and gender are known, and (when admission fees are still due) `acceptOutstandingFees` is true.
+Date of birth and gender fallback: the application's value wins, then the enquiry's, then `conversion.dateOfBirth` / `gender`
+(only for records saved before both were required). Still missing → `INVALID_ARGUMENT` with `keys` `dateOfBirth` / `gender`.
+What was filled in this way is written back to the application and the enquiry and listed in the conversion record's `filledAtConversion`.
 Repeating the call returns the first result with `duplicate: true`.
 
 ## Public enquiry page (phase 9) — callable by anyone

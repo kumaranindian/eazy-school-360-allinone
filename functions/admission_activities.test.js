@@ -26,7 +26,7 @@ const seed = (extra = {}) => ({
 });
 const ctx = (db) => ({ db, now, wall });
 const enquiryInput = (over = {}) => ({
-  student: { firstName: 'Asha', lastName: 'Nair', dateOfBirth: '2020-05-01' },
+  student: { firstName: 'Asha', lastName: 'Nair', dateOfBirth: '2020-05-01', gender: 'FEMALE' },
   academicYearId: 'ay1',
   interestedClassId: 'c1',
   source: 'Walk-in',
@@ -194,7 +194,7 @@ test('rescheduling: past date, stale revision, closed activity are refused', asy
 
 test('an activity of one enquiry cannot be changed through another enquiry', async () => {
   const { db, id } = await setup();
-  const other = await a.createEnquiry(ctx(db), 'adminA', undefined, { schoolId: 'sA', branchId: 'b1', enquiry: enquiryInput({ student: { firstName: 'Ravi', lastName: 'Menon' }, guardians: [{ name: 'X Menon', phone: '9123456780' }] }) });
+  const other = await a.createEnquiry(ctx(db), 'adminA', undefined, { schoolId: 'sA', branchId: 'b1', enquiry: enquiryInput({ student: { firstName: 'Ravi', lastName: 'Menon', dateOfBirth: '2019-01-01', gender: 'MALE' }, guardians: [{ name: 'X Menon', phone: '9123456780' }] }) });
   const { result } = await schedule(db, id);
   const r = await f.cancelActivity(ctx(db), 'adminA', undefined, base(other.result.id, { activityId: result.id, reason: 'Nope' }));
   assert.strictEqual(r.error, 'NOT_FOUND');

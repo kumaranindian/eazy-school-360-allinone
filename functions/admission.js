@@ -413,14 +413,17 @@ function validateEnquiry(input, settings, { today, countryCode } = {}) {
   const lastName = trim(student.lastName);
   if (firstName.length < 1 || !lenOk(firstName, 60)) errors['student.firstName'] = 'enter the first name (up to 60 characters)';
   if (!lenOk(lastName, 60)) errors['student.lastName'] = 'keep it under 60 characters';
+  // Date of birth and gender are required: a student cannot be created without
+  // them (admission_conversion.js), so every enquiry captures them up front.
+  // Older enquiries saved without them are filled in at conversion instead.
   let dateOfBirth = null;
-  if (student.dateOfBirth !== undefined && student.dateOfBirth !== null && student.dateOfBirth !== '') {
-    if (!validDate(student.dateOfBirth)) errors['student.dateOfBirth'] = 'choose a valid date';
-    else if (today && student.dateOfBirth > today) errors['student.dateOfBirth'] = 'cannot be in the future';
-    else dateOfBirth = student.dateOfBirth;
-  }
+  if (student.dateOfBirth === undefined || student.dateOfBirth === null || student.dateOfBirth === '') errors['student.dateOfBirth'] = 'choose the date of birth';
+  else if (!validDate(student.dateOfBirth)) errors['student.dateOfBirth'] = 'choose a valid date';
+  else if (today && student.dateOfBirth > today) errors['student.dateOfBirth'] = 'cannot be in the future';
+  else dateOfBirth = student.dateOfBirth;
   const gender = student.gender === undefined || student.gender === null || student.gender === '' ? null : student.gender;
-  if (gender !== null && !GENDERS.includes(gender)) errors['student.gender'] = 'is not a valid gender';
+  if (gender === null) errors['student.gender'] = 'choose the gender';
+  else if (!GENDERS.includes(gender)) errors['student.gender'] = 'is not a valid gender';
 
   const academicYearId = trim(i.academicYearId);
   if (!ID.test(academicYearId)) errors.academicYearId = 'choose the academic year';

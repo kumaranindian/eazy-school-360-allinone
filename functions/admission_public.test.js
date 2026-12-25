@@ -117,6 +117,8 @@ test('validation: bad mobile, missing name, a year or class the school does not 
   assert.equal((await bad((e) => { e.academicYearId = 'old'; })).error, 'INVALID_ARGUMENT');
   assert.equal((await bad((e) => { e.interestedClassId = 'c9'; })).error, 'INVALID_ARGUMENT');
   assert.equal((await bad((e) => { e.student.dateOfBirth = '2999-01-01'; })).error, 'INVALID_ARGUMENT');
+  assert.equal((await bad((e) => { delete e.student.dateOfBirth; })).error, 'INVALID_ARGUMENT');
+  assert.equal((await bad((e) => { e.student.gender = null; })).error, 'INVALID_ARGUMENT');
   assert.equal(enquiries(db).length, 0);
   assert.equal((await pub.submitPublicEnquiry(ctx(db), null, null, form({ requestId: 'x' }))).error, 'INVALID_ARGUMENT');
 });

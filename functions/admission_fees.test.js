@@ -20,7 +20,7 @@ const seed = () => ({
   'users/branch1': { schoolId: 'sA', branchId: 'b1', status: 'ACTIVE', role: 'BRANCH_ADMIN' },
   'users/teacher1': { schoolId: 'sA', branchId: 'b1', status: 'ACTIVE', role: 'TEACHER' },
 });
-const input = { student: { firstName: 'Asha', lastName: 'Nair' }, academicYearId: 'ay1', interestedClassId: 'c1', source: 'Walk-in', guardians: [{ name: 'Meena', phone: '9876543210' }] };
+const input = { student: { firstName: 'Asha', lastName: 'Nair', dateOfBirth: '2020-05-01', gender: 'FEMALE' }, academicYearId: 'ay1', interestedClassId: 'c1', source: 'Walk-in', guardians: [{ name: 'Meena', phone: '9876543210' }] };
 const base = (id, over = {}) => ({ schoolId: 'sA', branchId: 'b1', enquiryId: id, ...over });
 
 async function setup() {

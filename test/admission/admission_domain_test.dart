@@ -4,6 +4,7 @@ import 'package:eazy_school_360/core/permissions/user_role.dart';
 import 'package:eazy_school_360/core/routing/app_routes.dart';
 import 'package:eazy_school_360/features/admission/domain/admission_activity.dart';
 import 'package:eazy_school_360/features/admission/domain/admission_application.dart';
+import 'package:eazy_school_360/features/admission/domain/admission_conversion.dart';
 import 'package:eazy_school_360/features/admission/domain/admission_enquiry.dart';
 import 'package:eazy_school_360/features/admission/domain/admission_fee.dart';
 import 'package:eazy_school_360/features/admission/domain/admission_report.dart';
@@ -1098,5 +1099,59 @@ void main() {
         }
       },
     );
+  });
+
+  group('RecordedStudentDetails (conversion fallback)', () {
+    test('a complete application needs nothing more', () {
+      final r = RecordedStudentDetails.of(fakeApplication('1'));
+      expect(r.isComplete, isTrue);
+      expect(r.dateOfBirth, '2020-05-01');
+      expect(r.gender, 'FEMALE');
+    });
+
+    test('the enquiry fills what the application lacks', () {
+      final r = RecordedStudentDetails.of(
+        fakeApplication('1', dateOfBirth: null, gender: null),
+        enquiry: fakeEnquiry('1', dateOfBirth: '2019-02-03', gender: 'MALE'),
+      );
+      expect(r.isComplete, isTrue);
+      expect(r.dateOfBirth, '2019-02-03');
+      expect(r.gender, 'MALE');
+    });
+
+    test('the application wins over the enquiry', () {
+      final r = RecordedStudentDetails.of(
+        fakeApplication('1'),
+        enquiry: fakeEnquiry('1', dateOfBirth: '2019-02-03', gender: 'MALE'),
+      );
+      expect(r.dateOfBirth, '2020-05-01');
+      expect(r.gender, 'FEMALE');
+    });
+
+    test('missing everywhere (or empty) must be asked for', () {
+      final r = RecordedStudentDetails.of(
+        fakeApplication('1', dateOfBirth: '', gender: null),
+        enquiry: fakeEnquiry('1', dateOfBirth: null, gender: ''),
+      );
+      expect(r.needsDateOfBirth, isTrue);
+      expect(r.needsGender, isTrue);
+      expect(r.isComplete, isFalse);
+    });
+
+    test('the conversion record reads which details were filled in', () {
+      final c = AdmissionConversion.fromMap({
+        'studentId': 's_1',
+        'admissionNumber': 'ADM-0001',
+        'filledAtConversion': ['gender'],
+      });
+      expect(c.filledAtConversion, ['gender']);
+      expect(
+        AdmissionConversion.fromMap({
+          'studentId': 's_1',
+          'admissionNumber': 'ADM-0001',
+        }).filledAtConversion,
+        isEmpty,
+      );
+    });
   });
 }

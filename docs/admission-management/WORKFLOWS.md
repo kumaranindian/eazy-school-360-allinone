@@ -87,6 +87,15 @@ links, access index, conversion record and the status change together. Any failu
 half-converted state to repair; a retry after success returns the same student. Admission numbers: the next `ADM-####` after
 the branch's highest, skipping reserved numbers (create-only reservation, same key as the rules).
 
+**Date of birth and gender.** Both are required on every enquiry (staff form and public page) and to submit an application,
+because a student cannot be created without them. Records saved before that rule may still lack them, so conversion has a
+fallback: the approved application's value is used, else the enquiry's, else the Convert dialog shows a note and asks for
+just the missing one(s) (`RecordedStudentDetails` in Dart, `recordedDetails` on the server). Values already on record are
+never replaced from the dialog. If the server still finds one missing (the record changed meanwhile) it answers with the
+field keys and the dialog opens again for those fields, keeping the section and roll number. Whatever was supplied is
+written back to the application and the enquiry in the same transaction and listed as "Added at conversion" on the
+converted card (`filledAtConversion`).
+
 ## Public enquiry (phase 9)
 Family opens `/admission/{slug}` → sees the offered years/classes and the consent statement → sends → a NEW enquiry (source Website, no
 assignee) appears in the branch's list with the usual duplicate flag. Staff take it from there (assign, follow up…). Notifying staff of a new public enquiry

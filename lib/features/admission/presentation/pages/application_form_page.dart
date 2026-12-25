@@ -398,8 +398,11 @@ class _ApplicationFormPageState extends ConsumerState<ApplicationFormPage> {
                                       ),
                                       DropdownButtonFormField<String>(
                                         value: _gender,
+                                        validator: (v) => v == null
+                                            ? 'Gender is required'
+                                            : null,
                                         decoration: const InputDecoration(
-                                          labelText: 'Gender',
+                                          labelText: 'Gender *',
                                         ),
                                         items: const [
                                           DropdownMenuItem(
